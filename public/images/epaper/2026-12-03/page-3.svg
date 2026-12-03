@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" width="600" height="800" role="img" aria-label="अनमोल संदेश ई-पेपर 03 दिसंबर 2026 पृष्ठ 3">
+  <rect width="600" height="800" fill="#f7f3ea"/>
+  <rect x="16" y="16" width="568" height="768" fill="#ffffff" stroke="#d4cdc0" stroke-width="2"/>
+
+  <!-- Top Masthead Strip -->
+  <rect x="28" y="28" width="544" height="62" fill="#9a3412"/>
+  <text x="42" y="57" fill="#ffffff" font-family="serif" font-size="22" font-weight="700">अनमोल संदेश • ई-पेपर</text>
+  <text x="42" y="77" fill="#fde68a" font-family="sans-serif" font-size="11">03 दिसंबर 2026 | अंक: 104 (डेमो) | डेमो संस्करण</text>
+  <rect x="468" y="40" width="90" height="36" rx="4" fill="rgba(0,0,0,0.28)"/>
+  <text x="513" y="63" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="13" font-weight="700">पृष्ठ 3/8</text>
+
+  <!-- Section Banner -->
+  <rect x="28" y="102" width="544" height="30" fill="#f3efe6" stroke="#e2dacb"/>
+  <text x="40" y="122" fill="#9a3412" font-family="sans-serif" font-size="13" font-weight="700">मध्य प्रदेश</text>
+  <text x="560" y="122" text-anchor="end" fill="#57534e" font-family="sans-serif" font-size="11">anmolsandesh.org (Sample)</text>
+
+  <!-- Main Lead Block -->
+  <rect x="28" y="144" width="352" height="252" fill="#faf8f3" stroke="#e2dacb"/>
+  <rect x="40" y="156" width="328" height="148" fill="#9a3412" opacity="0.9"/>
+  <text x="204" y="226" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="17" font-weight="700">मध्य प्रदेश — मुख्य समाचार</text>
+  <text x="204" y="250" text-anchor="middle" fill="#fde68a" font-family="sans-serif" font-size="12">अनमोल संदेश डिजिटल प्रिंट लेआउट</text>
+  <text x="40" y="328" fill="#181615" font-family="serif" font-size="15" font-weight="700">भोपाल, इंदौर, उज्जैन व जबलपुर संभाग की प्रमु</text>
+  <rect x="40" y="344" width="318" height="8" rx="2" fill="#4b5563"/>
+  <rect x="40" y="360" width="290" height="8" rx="2" fill="#6b7280"/>
+  <rect x="40" y="376" width="250" height="8" rx="2" fill="#9ca3af"/>
+
+  <!-- Side Column -->
+  <rect x="392" y="144" width="180" height="120" fill="#faf8f3" stroke="#e2dacb"/>
+  <rect x="404" y="158" width="120" height="11" rx="2" fill="#9a3412"/>
+  <rect x="404" y="180" width="154" height="8" rx="2" fill="#4b5563"/>
+  <rect x="404" y="196" width="140" height="8" rx="2" fill="#6b7280"/>
+  <rect x="404" y="212" width="150" height="8" rx="2" fill="#6b7280"/>
+  <rect x="404" y="228" width="110" height="8" rx="2" fill="#9ca3af"/>
+
+  <rect x="392" y="276" width="180" height="120" fill="#faf8f3" stroke="#e2dacb"/>
+  <rect x="404" y="290" width="130" height="11" rx="2" fill="#1f2937"/>
+  <rect x="404" y="312" width="154" height="8" rx="2" fill="#4b5563"/>
+  <rect x="404" y="328" width="144" height="8" rx="2" fill="#6b7280"/>
+  <rect x="404" y="344" width="132" height="8" rx="2" fill="#6b7280"/>
+
+  <!-- Mid Multi-Column News -->
+  <rect x="28" y="410" width="266" height="190" fill="#ffffff" stroke="#e2dacb"/>
+  <rect x="40" y="424" width="200" height="12" rx="2" fill="#181615"/>
+  <rect x="40" y="446" width="240" height="8" rx="2" fill="#4b5563"/>
+  <rect x="40" y="462" width="230" height="8" rx="2" fill="#6b7280"/>
+  <rect x="40" y="478" width="240" height="8" rx="2" fill="#6b7280"/>
+  <rect x="40" y="494" width="210" height="8" rx="2" fill="#6b7280"/>
+  <rect x="40" y="516" width="242" height="68" fill="#f3efe6"/>
+
+  <rect x="306" y="410" width="266" height="190" fill="#ffffff" stroke="#e2dacb"/>
+  <rect x="318" y="424" width="210" height="12" rx="2" fill="#9a3412"/>
+  <rect x="318" y="446" width="240" height="8" rx="2" fill="#4b5563"/>
+  <rect x="318" y="462" width="232" height="8" rx="2" fill="#6b7280"/>
+  <rect x="318" y="478" width="240" height="8" rx="2" fill="#6b7280"/>
+  <rect x="318" y="494" width="195" height="8" rx="2" fill="#6b7280"/>
+  <rect x="318" y="516" width="242" height="68" fill="#f3efe6"/>
+
+  <!-- Bottom Editorial / Box Strip -->
+  <rect x="28" y="614" width="544" height="140" fill="#f8f4ec" stroke="#d6cfc2"/>
+  <text x="300" y="670" text-anchor="middle" fill="#9a3412" font-family="sans-serif" font-size="16" font-weight="700">अनमोल संदेश ई-पेपर — नमूना पृष्ठ 3</text>
+  <text x="300" y="698" text-anchor="middle" fill="#57534e" font-family="sans-serif" font-size="12">तिथि: 2026-12-03 | यह Phase 3 ई-पेपर रीडर परीक्षण हेतु डेमो पृष्ठ है</text>
+  <text x="300" y="724" text-anchor="middle" fill="#78716c" font-family="sans-serif" font-size="11">ज़ूम, फ़िट-टू-विड्थ और फ़ुलस्क्रीन मोड में स्पष्ट पठनीय</text>
+</svg>

@@ -6,6 +6,11 @@ const nextConfig: NextConfig = {
   partialPrefetching: true,
   experimental: {
     turbopackPluginRuntimeStrategy: "workerThreads",
+    proxyClientMaxBodySize: "55mb",
+  },
+  images: {
+    dangerouslyAllowSVG: true,
+    unoptimized: true,
   },
   turbopack: {
     rules: {

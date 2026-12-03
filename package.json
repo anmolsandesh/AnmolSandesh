@@ -6,21 +6,36 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "tsx src/db/migrate.ts",
+    "db:seed": "tsx src/db/seed.ts",
+    "db:bootstrap-admin": "tsx src/db/bootstrap-admin.ts",
+    "db:health": "tsx src/db/health-cli.ts",
+    "test:auth": "tsx --test tests/auth/*.test.ts",
+    "test:cms": "tsx --test tests/cms/*.test.ts",
+    "test:phase6d": "tsx --test tests/storage/*.test.ts tests/public/*.test.ts",
+    "test:newsroom": "tsx --test tests/newsroom/*.test.ts"
   },
   "dependencies": {
+    "drizzle-orm": "^0.45.4",
+    "jose": "^6.2.19",
+    "mysql2": "^3.26.1",
     "next": "16.5.0",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "server-only": "^0.0.1"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "drizzle-kit": "^0.31.11",
     "eslint": "^10",
     "eslint-config-next": "16.5.0",
     "tailwindcss": "4.3.3",
+    "tsx": "^4.23.15",
     "typescript": "^5"
   }
 }

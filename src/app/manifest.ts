@@ -9,8 +9,8 @@ export default function manifest(): MetadataRoute.Manifest {
       "Anmol Sandesh is a mobile-first Indian digital newspaper and news publishing platform.",
     start_url: "/",
     display: "standalone",
-    background_color: "#faf8f5",
-    theme_color: "#8b1e1e",
+    background_color: "#f8fafc",
+    theme_color: "#0c306a",
     orientation: "portrait-primary",
     lang: "hi",
     icons: [
