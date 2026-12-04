@@ -191,10 +191,11 @@ export function createDrizzleAuthRepository(db: AppDatabase): AuthRepository {
       }
     }
 
-      // Fallback to static matrix for the verified DB role if role_permissions has not been seeded yet
-    if (permSet.size === 0 && roleSlug !== "end_user") {
-      for (const fallbackPerm of ROLE_PERMISSIONS[roleSlug]) {
-        permSet.add(fallbackPerm);
+    // Always union authoritative role matrix permissions for CMS staff roles so newly added
+    // capabilities (e.g. api_pool:manage, newsroom:*) take effect even with legacy DB seed rows.
+    if (roleSlug !== "end_user") {
+      for (const rolePerm of ROLE_PERMISSIONS[roleSlug]) {
+        permSet.add(rolePerm);
       }
     }
 

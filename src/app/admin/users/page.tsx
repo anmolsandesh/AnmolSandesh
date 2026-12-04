@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useAdmin } from "@/lib/admin/admin-context";
 import {
   ALL_SYSTEM_ROLES,
@@ -45,6 +45,49 @@ export default function AdminUsersPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [assigningUserId, setAssigningUserId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const qRole = new URLSearchParams(window.location.search).get("role");
+      if (qRole && (ALL_SYSTEM_ROLES as readonly string[]).includes(qRole)) {
+        setRoleFilter(qRole);
+      }
+    }, 0);
+    return () => clearTimeout(timer);
+  }, []);
+
+  async function handleQuickAssignAdmin(userItem: AdminUser, nextAdminId: string) {
+    if (!canManage || !isMasterAdmin) return;
+    setAssigningUserId(userItem.id);
+    setNotice(null);
+    try {
+      const saved = await upsertUser(
+        {
+          id: userItem.id,
+          name: userItem.name,
+          email: userItem.email,
+          role: userItem.role,
+          assignedAdminId: nextAdminId || null,
+          designation: userItem.department || ROLE_METADATA[userItem.role].hindiLabel,
+        },
+        false,
+      );
+      setNotice({
+        type: "ok",
+        text: `रिपोर्टर/उपयोगकर्ता “${saved.name}” को ${
+          saved.assignedAdminName ?? "Master Admin स्तर"
+        } को सफलतापूर्वक असाइन किया गया।`,
+      });
+    } catch (err: unknown) {
+      setNotice({
+        type: "err",
+        text: err instanceof Error ? err.message : "असाइनमेंट अपडेट विफल रहा।",
+      });
+    } finally {
+      setAssigningUserId(null);
+    }
+  }
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState("");
@@ -216,7 +259,44 @@ export default function AdminUsersPage() {
       )}
 
       {/* Search & Filters */}
-      <div className="rounded-xl border border-border bg-surface p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div className="rounded-xl border border-border bg-surface p-4 space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setRoleFilter("all")}
+            className={`rounded-full px-3 py-1 text-xs font-bold border cursor-pointer ${
+              roleFilter === "all"
+                ? "bg-[#0c306a] text-white border-[#0c306a]"
+                : "bg-background text-foreground border-border"
+            }`}
+          >
+            सभी उपयोगकर्ता ({users.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setRoleFilter("reporter")}
+            className={`rounded-full px-3 py-1 text-xs font-bold border cursor-pointer ${
+              roleFilter === "reporter"
+                ? "bg-[#e30900] text-white border-[#e30900]"
+                : "bg-background text-foreground border-border"
+            }`}
+          >
+            🎯 रिपोर्टर प्रबंधन व असाइनमेंट ({users.filter((u) => u.role === "reporter").length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setRoleFilter("administrator")}
+            className={`rounded-full px-3 py-1 text-xs font-bold border cursor-pointer ${
+              roleFilter === "administrator"
+                ? "bg-[#0c306a] text-white border-[#0c306a]"
+                : "bg-background text-foreground border-border"
+            }`}
+          >
+            Admins ({users.filter((u) => u.role === "administrator").length})
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div>
           <label htmlFor="usr-search" className="block text-[11px] font-semibold text-muted mb-1">
             नाम या Google ईमेल से खोजें
@@ -262,6 +342,7 @@ export default function AdminUsersPage() {
             <option value="active">सक्रिय (Active)</option>
             <option value="inactive">निलंबित (Suspended)</option>
           </select>
+        </div>
         </div>
       </div>
 
@@ -324,10 +405,29 @@ export default function AdminUsersPage() {
                         </p>
                       </td>
                       <td className="px-3 py-3 text-xs text-muted align-top">
-                        {u.assignedAdminName ??
+                        {isMasterAdmin &&
+                        u.role !== "super_admin" &&
+                        u.role !== "administrator" ? (
+                          <select
+                            aria-label={`${u.name} के लिए पर्यवेक्षक Admin चुनें`}
+                            disabled={assigningUserId === u.id}
+                            value={u.assignedAdminId ?? ""}
+                            onChange={(e) => void handleQuickAssignAdmin(u, e.target.value)}
+                            className="w-full min-w-[160px] rounded-lg border border-border bg-background px-2 py-1 text-xs font-semibold text-foreground"
+                          >
+                            <option value="">सीधे Master Admin</option>
+                            {assignableAdmins.map((adm) => (
+                              <option key={adm.id} value={adm.id}>
+                                {adm.name}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          u.assignedAdminName ??
                           (u.role === "super_admin" || u.role === "administrator"
                             ? "स्वतंत्र स्तर"
-                            : "अनावंटित")}
+                            : "अनावंटित")
+                        )}
                       </td>
                       <td className="px-3 py-3 align-top space-y-1">
                         <span

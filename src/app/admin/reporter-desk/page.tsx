@@ -205,21 +205,43 @@ export default function AdminReporterDeskPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
         <div>
-          <h1 className="font-serif text-2xl font-bold text-foreground">
-            रिपोर्टर डेस्क / संपादकीय समीक्षा (Editorial Review Queue)
-          </h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="font-serif text-2xl font-bold text-foreground">
+              रिपोर्टर डेस्क / संपादकीय समीक्षा (Editorial Review Queue)
+            </h1>
+            {counts.pending > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-[#e30900] px-2.5 py-0.5 text-xs font-bold text-white">
+                🔔 {counts.pending} रिपोर्टर खबरें लंबित
+              </span>
+            )}
+            {counts.revision_requested > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-600 px-2.5 py-0.5 text-xs font-bold text-white">
+                {counts.revision_requested} संशोधन में
+              </span>
+            )}
+          </div>
           <p className="mt-1 text-xs text-muted">
             रिपोर्टरों द्वारा प्रस्तुत समाचारों की जांच, संशोधन अनुरोध, अस्वीकृति या प्रकाशन कार्यप्रवाह हेतु अनुमोदन।
             (अनुमोदन से लेख स्वतः प्रकाशित नहीं होता।)
           </p>
         </div>
 
-        <Link
-          href="/admin/news"
-          className="min-h-[38px] inline-flex items-center rounded-lg border border-border bg-surface px-4 py-2 text-xs font-semibold hover:border-accent"
-        >
-          समाचार प्रकाशन सूची खोलें →
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          {hasPermission(activeRole, "users:manage") && (
+            <Link
+              href="/admin/users?role=reporter"
+              className="min-h-[38px] inline-flex items-center rounded-lg bg-[#0c306a] px-4 py-2 text-xs font-bold text-white hover:opacity-95"
+            >
+              👥 रिपोर्टर प्रबंधन व असाइन करें →
+            </Link>
+          )}
+          <Link
+            href="/admin/news"
+            className="min-h-[38px] inline-flex items-center rounded-lg border border-border bg-surface px-4 py-2 text-xs font-semibold hover:border-accent"
+          >
+            समाचार प्रकाशन सूची खोलें →
+          </Link>
+        </div>
       </div>
 
       {notice && (

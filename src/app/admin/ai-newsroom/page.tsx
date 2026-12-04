@@ -88,6 +88,10 @@ export default function AiNewsroomPage() {
   const [selectedCatByArticle, setSelectedCatByArticle] = useState<Record<string, string>>({});
   const [expandedArticleId, setExpandedArticleId] = useState<string | null>(null);
 
+  // Auto-sync RSS configuration (persisted in localStorage)
+  const [autoSyncMinutes, setAutoSyncMinutes] = useState<number>(0);
+  const [lastSyncedLabel, setLastSyncedLabel] = useState<string>("");
+
   // AI provider settings form
   const [cfgProvider, setCfgProvider] = useState<AiProviderType>("gemini");
   const [cfgModel, setCfgModel] = useState("gemini-3.8-flash");
@@ -173,13 +177,54 @@ export default function AiNewsroomPage() {
   useEffect(() => {
     let active = true;
     const timer = setTimeout(() => {
-      if (active) void loadAll();
+      if (!active) return;
+      const params = new URLSearchParams(window.location.search);
+      const qTab = params.get("tab") as NewsroomTab | null;
+      if (
+        qTab &&
+        ["overview", "sources", "discovery", "articles", "duplicates", "jobs", "review", "settings"].includes(qTab)
+      ) {
+        setTab(qTab);
+      }
+      const savedInterval = Number(window.localStorage.getItem("anmol_rss_autosync_min") ?? "0");
+      if ([5, 15, 30].includes(savedInterval)) {
+        setAutoSyncMinutes(savedInterval);
+      }
+      void loadAll();
     }, 0);
     return () => {
       active = false;
       clearTimeout(timer);
     };
   }, [loadAll]);
+
+  useEffect(() => {
+    if (!canFetch || autoSyncMinutes <= 0) return;
+    let active = true;
+    const ms = autoSyncMinutes * 60_000;
+    const timer = setInterval(async () => {
+      if (!active) return;
+      try {
+        const res = await fetch("/api/newsroom/sources/fetch-all", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        });
+        if (res.ok && active) {
+          setLastSyncedLabel(
+            new Intl.DateTimeFormat("hi-IN", { timeStyle: "short" }).format(new Date()),
+          );
+          await loadAll();
+        }
+      } catch {
+        // Ignore transient auto-sync network hiccups cleanly
+      }
+    }, ms);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [canFetch, autoSyncMinutes, loadAll]);
 
   async function runAction(key: string, fn: () => Promise<void>) {
     setBusyAction(key);
@@ -288,36 +333,96 @@ export default function AiNewsroomPage() {
       ]
     : [];
 
+  const newImportedNotifCount = articles.filter(
+    (a) => a.status === "new" && !a.isExcluded,
+  ).length;
+
   return (
       <div className="space-y-6">
         {/* Header Bar */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-border bg-surface p-4 sm:p-5 shadow-2xs">
           <div>
-            <h1 className="font-serif text-xl sm:text-2xl font-bold text-foreground">
-              RSS ऑटोमेशन और AI न्यूज़रूम
-            </h1>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="font-serif text-xl sm:text-2xl font-bold text-foreground">
+                RSS ऑटोमेशन और AI न्यूज़रूम
+              </h1>
+              {newImportedNotifCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setTab("articles")}
+                  className="inline-flex items-center gap-1 rounded-full bg-[#e30900] px-2.5 py-0.5 text-[11px] font-bold text-white cursor-pointer"
+                >
+                  🔔 {newImportedNotifCount} नई आयातित खबरें
+                </button>
+              )}
+              {(metrics?.awaitingEditorialApproval ?? 0) > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setTab("review")}
+                  className="inline-flex items-center gap-1 rounded-full bg-amber-600 px-2.5 py-0.5 text-[11px] font-bold text-white cursor-pointer"
+                >
+                  {metrics?.awaitingEditorialApproval} समीक्षा प्रतीक्षारत
+                </button>
+              )}
+            </div>
             <p className="mt-1 text-xs sm:text-sm text-muted">
-              स्रोत फ़ीड खोज, स्वचालित लेख निष्कर्षण, डुप्लीकेट जाँच और संपादक-अनुमोदित हिंदी समाचार ड्राफ्ट निर्माण।
+              स्रोत फ़ीड खोज, स्वचालित लेख निष्कर्षण, लाइव ऑटो-सिंक और हिंदी समाचार ड्राफ्ट निर्माण।
             </p>
+            {lastSyncedLabel && (
+              <p className="mt-0.5 text-[11px] font-semibold text-emerald-700">
+                ✓ अंतिम ऑटो-सिंक: {lastSyncedLabel}
+              </p>
+            )}
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {canFetch && (
-              <button
-                type="button"
-                disabled={busyAction === "fetch-all"}
-                onClick={() =>
-                  runAction("fetch-all", async () => {
-                    const data = await apiJson("/api/newsroom/sources/fetch-all", "POST", {});
+              <>
+                <select
+                  aria-label="RSS लाइव ऑटो-सिंक अंतराल"
+                  value={autoSyncMinutes}
+                  onChange={(e) => {
+                    const mins = Number(e.target.value) || 0;
+                    setAutoSyncMinutes(mins);
+                    if (typeof window !== "undefined") {
+                      window.localStorage.setItem("anmol_rss_autosync_min", String(mins));
+                    }
                     setNotice({
                       type: "success",
-                      text: `${data.attempted} सक्रिय स्रोतों से फ़ीड फेच पूर्ण हुआ।`,
+                      text:
+                        mins > 0
+                          ? `RSS लाइव ऑटो-सिंक हर ${mins} मिनट के लिए सक्रिय हो गया।`
+                          : "RSS लाइव ऑटो-सिंक बंद किया गया।",
                     });
-                  })
-                }
-                className="rounded-lg bg-[#0c306a] px-4 py-2 text-xs sm:text-sm font-bold text-white hover:opacity-95 disabled:opacity-60 cursor-pointer"
-              >
-                {busyAction === "fetch-all" ? "फ़ीड ला रहा है..." : "सभी सक्रिय स्रोत फेच करें"}
-              </button>
+                  }}
+                  className="rounded-lg border border-[#cddefc] bg-[#eef4ff] px-3 py-2 text-xs font-bold text-[#0c306a]"
+                >
+                  <option value={0}>ऑटो-सिंक: बंद (Manual)</option>
+                  <option value={5}>ऑटो-सिंक: हर 5 मिनट</option>
+                  <option value={15}>ऑटो-सिंक: हर 15 मिनट</option>
+                  <option value={30}>ऑटो-सिंक: हर 30 मिनट</option>
+                </select>
+                <button
+                  type="button"
+                  disabled={busyAction === "fetch-all"}
+                  onClick={() =>
+                    runAction("fetch-all", async () => {
+                      const data = await apiJson("/api/newsroom/sources/fetch-all", "POST", {});
+                      setLastSyncedLabel(
+                        new Intl.DateTimeFormat("hi-IN", { timeStyle: "short" }).format(
+                          new Date(),
+                        ),
+                      );
+                      setNotice({
+                        type: "success",
+                        text: `${data.attempted} सक्रिय स्रोतों से फ़ीड सिंक पूर्ण हुआ।`,
+                      });
+                    })
+                  }
+                  className="rounded-lg bg-[#0c306a] px-4 py-2 text-xs sm:text-sm font-bold text-white hover:opacity-95 disabled:opacity-60 cursor-pointer"
+                >
+                  {busyAction === "fetch-all" ? "फ़ीड सिंक हो रहा..." : "सभी सक्रिय स्रोत सिंक करें"}
+                </button>
+              </>
             )}
             <Link
               href="/admin/news/create"
@@ -661,6 +766,28 @@ export default function AiNewsroomPage() {
                       )}
                       {canManageSources && (
                         <>
+                          <select
+                            aria-label={`${src.name} ऑटो-सिंक अंतराल`}
+                            value={src.fetchIntervalMinutes}
+                            onChange={(e) => {
+                              const nextInt = Number(e.target.value) || 60;
+                              void runAction(`int-${src.id}`, async () => {
+                                await apiJson(`/api/newsroom/sources/${src.id}`, "PATCH", {
+                                  fetchIntervalMinutes: nextInt,
+                                });
+                                setNotice({
+                                  type: "success",
+                                  text: `${src.name}: ऑटो-सिंक अंतराल ${nextInt} मिनट सेट किया गया।`,
+                                });
+                              });
+                            }}
+                            className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-semibold"
+                          >
+                            <option value={15}>ऑटो-सिंक: 15 मिनट</option>
+                            <option value={30}>ऑटो-सिंक: 30 मिनट</option>
+                            <option value={60}>ऑटो-सिंक: 60 मिनट</option>
+                            <option value={180}>ऑटो-सिंक: 3 घंटे</option>
+                          </select>
                           <button
                             type="button"
                             onClick={() =>
@@ -672,7 +799,7 @@ export default function AiNewsroomPage() {
                             }
                             className="rounded-lg border border-border px-3 py-1.5 text-xs font-semibold hover:bg-[#eef4ff] cursor-pointer"
                           >
-                            {src.isActive ? "निष्क्रिय करें" : "सक्रिय करें"}
+                            {src.isActive ? "ऑटो-सिंक रोकें" : "ऑटो-सिंक चालू करें"}
                           </button>
                           <button
                             type="button"

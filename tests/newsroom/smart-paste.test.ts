@@ -56,3 +56,33 @@ test("Smart Paste parser handles unlabeled multi-line pastes cleanly", () => {
   assert.match(prompt, /अनमोल संदेश/);
   assert.match(prompt, /शीर्षक:/);
 });
+
+test("Smart Paste extracts trailing double-spaced comma-separated tags cleanly out of Article Body", () => {
+  const pasted = [
+    "शीर्षक: अनुदान प्राप्त स्कूलों के शिक्षकों को मिलेगा सातवें वेतनमान का लाभ",
+    "उपशीर्षक: एमपी हाई कोर्ट की इंदौर खंडपीठ ने शासन का पुराना आदेश निरस्त किया",
+    "सारांश: मध्य प्रदेश हाई कोर्ट ने अनुदान प्राप्त अशासकीय विद्यालयों के शिक्षकों और कर्मचारियों के पक्ष में महत्वपूर्ण फैसला सुनाया है।",
+    "पूर्ण समाचार विवरण:",
+    "राज्य शासन का सात जुलाई 2020 का आदेश निरस्त कर दिया गया है जिससे प्रदेशभर के शिक्षकों को राहत मिली है।",
+    "",
+    "हाई कोर्ट के इस फैसले से प्रदेश के विभिन्न जिलों में कार्यरत अनुदान प्राप्त विद्यालयों के शिक्षकों को लाभ मिलेगा।",
+    "",
+    "मध्य प्रदेश हाई कोर्ट, सातवां वेतनमान, 7th Pay Scale, अनुदान प्राप्त स्कूल, अशासकीय विद्यालय, इंदौर हाई कोर्ट",
+  ].join("\n");
+
+  const parsed = parseStructuredArticlePaste(pasted);
+  assert.equal(parsed.matchedMode, "labeled");
+  assert.equal(parsed.bodyParagraphs.length, 2);
+  assert.equal(
+    parsed.bodyParagraphs.some((p) => p.includes("7th Pay Scale")),
+    false,
+  );
+  assert.deepEqual(parsed.tags, [
+    "मध्य प्रदेश हाई कोर्ट",
+    "सातवां वेतनमान",
+    "7th Pay Scale",
+    "अनुदान प्राप्त स्कूल",
+    "अशासकीय विद्यालय",
+    "इंदौर हाई कोर्ट",
+  ]);
+});

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -82,6 +82,52 @@ export function AdminShell({ children }: { children: ReactNode }) {
   } = useAdmin();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifications, setNotifications] = useState({
+    holdDraftCount: 0,
+    reporterPendingCount: 0,
+    newsroomNewCount: 0,
+    totalNotifications: 0,
+  });
+
+  const fetchNotifications = useCallback(async () => {
+    if (!sessionUser) return;
+    try {
+      const res = await fetch("/api/admin/notifications", { cache: "no-store" });
+      if (!res.ok) return;
+      const text = await res.text();
+      const json = JSON.parse(text) as {
+        ok?: boolean;
+        data?: {
+          holdDraftCount: number;
+          reporterPendingCount: number;
+          newsroomNewCount: number;
+          totalNotifications: number;
+        };
+      };
+      if (json.ok && json.data) {
+        setNotifications(json.data);
+      }
+    } catch {
+      // Ignore background notification polling failures cleanly
+    }
+  }, [sessionUser]);
+
+  useEffect(() => {
+    if (!sessionUser) return;
+    let active = true;
+    const initTimer = setTimeout(() => {
+      if (active) void fetchNotifications();
+    }, 0);
+    const interval = setInterval(() => {
+      if (active) void fetchNotifications();
+    }, 45_000);
+    return () => {
+      active = false;
+      clearTimeout(initTimer);
+      clearInterval(interval);
+    };
+  }, [sessionUser, pathname, fetchNotifications]);
 
   if (pathname === "/admin/login") {
     return <div className="min-h-dvh bg-background text-foreground">{children}</div>;
@@ -158,19 +204,33 @@ export function AdminShell({ children }: { children: ReactNode }) {
                 pathname.startsWith(`${item.href}/`) &&
                 !pathname.endsWith("/create"));
 
+            const badgeCount =
+              item.href === "/admin/reporter-desk"
+                ? notifications.reporterPendingCount
+                : item.href === "/admin/ai-newsroom"
+                  ? notifications.newsroomNewCount
+                  : item.href === "/admin/news"
+                    ? notifications.holdDraftCount
+                    : 0;
+
             return (
               <Link
                 key={item.href}
                 href={item.href}
                 onClick={() => setSidebarOpen(false)}
                 aria-current={active ? "page" : undefined}
-                className={`block rounded-lg px-3 py-2.5 text-xs sm:text-sm font-medium transition-colors ${
+                className={`flex items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-xs sm:text-sm font-medium transition-colors ${
                   active
                     ? "bg-[#0c306a] border-l-4 border-[#e30900] text-white font-semibold"
                     : "text-[#cbd5e1] hover:bg-white/10 hover:text-white"
                 }`}
               >
-                {item.label}
+                <span className="truncate">{item.label}</span>
+                {badgeCount > 0 && (
+                  <span className="shrink-0 rounded-full bg-[#e30900] px-2 py-0.5 text-[10px] font-bold text-white tabular-nums">
+                    {badgeCount}
+                  </span>
+                )}
               </Link>
             );
           })}
@@ -237,7 +297,81 @@ export function AdminShell({ children }: { children: ReactNode }) {
               </nav>
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2.5 sm:gap-3 relative">
+              {/* Notification Bell */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNotifOpen((prev) => !prev);
+                    void fetchNotifications();
+                  }}
+                  aria-label="सूचनाएं और लंबित लेख देखें"
+                  aria-expanded={notifOpen}
+                  className="relative inline-flex items-center justify-center min-h-[34px] rounded-full border border-border bg-background px-2.5 py-1 text-xs font-bold text-foreground hover:border-accent cursor-pointer"
+                >
+                  <span aria-hidden="true">🔔</span>
+                  {notifications.totalNotifications > 0 && (
+                    <span className="ml-1.5 rounded-full bg-[#e30900] px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
+                      {notifications.totalNotifications}
+                    </span>
+                  )}
+                </button>
+
+                {notifOpen && (
+                  <div className="absolute right-0 mt-2 w-72 sm:w-80 rounded-2xl border border-border bg-surface p-3.5 shadow-xl z-50 space-y-2.5">
+                    <div className="flex items-center justify-between border-b border-border pb-2">
+                      <p className="font-serif text-sm font-bold text-foreground">
+                        संपादकीय सूचनाएं ({notifications.totalNotifications})
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setNotifOpen(false)}
+                        className="text-xs text-muted hover:text-foreground cursor-pointer"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    <Link
+                      href="/admin/news"
+                      onClick={() => setNotifOpen(false)}
+                      className="flex items-center justify-between rounded-xl border border-border bg-background px-3 py-2 text-xs hover:border-[#0c306a]"
+                    >
+                      <span className="font-semibold text-foreground">
+                        होल्ड / ड्राफ्ट पर लेख (प्रकाशन हेतु)
+                      </span>
+                      <span className="rounded-full bg-[#0c306a] px-2 py-0.5 text-[11px] font-bold text-white tabular-nums">
+                        {notifications.holdDraftCount}
+                      </span>
+                    </Link>
+                    <Link
+                      href="/admin/reporter-desk"
+                      onClick={() => setNotifOpen(false)}
+                      className="flex items-center justify-between rounded-xl border border-border bg-background px-3 py-2 text-xs hover:border-[#e30900]"
+                    >
+                      <span className="font-semibold text-foreground">
+                        रिपोर्टर डेस्क (लंबित समीक्षाएं)
+                      </span>
+                      <span className="rounded-full bg-[#e30900] px-2 py-0.5 text-[11px] font-bold text-white tabular-nums">
+                        {notifications.reporterPendingCount}
+                      </span>
+                    </Link>
+                    <Link
+                      href="/admin/ai-newsroom?tab=articles"
+                      onClick={() => setNotifOpen(false)}
+                      className="flex items-center justify-between rounded-xl border border-border bg-background px-3 py-2 text-xs hover:border-[#0c306a]"
+                    >
+                      <span className="font-semibold text-foreground">
+                        AI न्यूज़ रूम (नई आयातित खबरें)
+                      </span>
+                      <span className="rounded-full bg-amber-600 px-2 py-0.5 text-[11px] font-bold text-white tabular-nums">
+                        {notifications.newsroomNewCount}
+                      </span>
+                    </Link>
+                  </div>
+                )}
+              </div>
+
               <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-3 py-1 text-xs font-semibold text-foreground">
                 <span className="size-2 rounded-full bg-emerald-500" aria-hidden="true" />
                 {ROLE_METADATA[activeRole].label}

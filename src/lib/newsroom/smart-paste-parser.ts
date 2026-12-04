@@ -84,7 +84,41 @@ function splitTags(raw: string): string[] {
     .split(/[,،|#\n]+/)
     .map((t) => cleanInlineMarkdown(t))
     .filter((t) => t.length >= 2)
-    .slice(0, 12);
+    .slice(0, 15);
+}
+
+/**
+ * Detects an unlabeled trailing double-spaced tag paragraph emitted by ChatGPT
+ * (e.g. "मध्य प्रदेश हाई कोर्ट, सातवां वेतनमान, 7th Pay Scale, ...").
+ */
+function extractTrailingTagParagraph(paragraphs: string[]): {
+  bodyWithoutTrailingTags: string[];
+  extractedTags: string[];
+} {
+  if (paragraphs.length < 2) {
+    return { bodyWithoutTrailingTags: paragraphs, extractedTags: [] };
+  }
+  const last = paragraphs[paragraphs.length - 1].trim();
+  if (!last || /[।?!]$/.test(last)) {
+    return { bodyWithoutTrailingTags: paragraphs, extractedTags: [] };
+  }
+  // Ignore multi-sentence prose blocks
+  if (last.includes("। ") || /\.\s+[A-Z\u0900-\u097F]/.test(last)) {
+    return { bodyWithoutTrailingTags: paragraphs, extractedTags: [] };
+  }
+  const tokens = splitTags(last);
+  const commaCount = (last.match(/[,،|]/g) ?? []).length;
+  if (
+    commaCount >= 2 &&
+    tokens.length >= 3 &&
+    tokens.every((t) => t.length <= 60)
+  ) {
+    return {
+      bodyWithoutTrailingTags: paragraphs.slice(0, -1),
+      extractedTags: tokens,
+    };
+  }
+  return { bodyWithoutTrailingTags: paragraphs, extractedTags: [] };
 }
 
 /**
@@ -173,12 +207,18 @@ export function parseStructuredArticlePaste(rawText: string): ParsedSmartPasteAr
       )
       .filter(Boolean);
 
-    const effectiveBody =
+    const rawEffectiveBody =
       bodyParagraphs.length > 0
         ? bodyParagraphs
         : summaryText
           ? [summaryText]
           : [];
+    const parsedExplicitTags = splitTags(buckets.tags.join(", "));
+    const trailingCheck =
+      parsedExplicitTags.length === 0
+        ? extractTrailingTagParagraph(rawEffectiveBody)
+        : { bodyWithoutTrailingTags: rawEffectiveBody, extractedTags: [] };
+    const effectiveBody = trailingCheck.bodyWithoutTrailingTags;
     const effectiveSummary =
       summaryText || effectiveBody[0] || title;
 
@@ -187,7 +227,7 @@ export function parseStructuredArticlePaste(rawText: string): ParsedSmartPasteAr
       subheadline,
       summary: effectiveSummary.slice(0, 1000),
       bodyParagraphs: effectiveBody,
-      tags: splitTags(buckets.tags.join(", ")),
+      tags: parsedExplicitTags.length > 0 ? parsedExplicitTags : trailingCheck.extractedTags,
       location: buckets.location.join(" ").trim().slice(0, 120),
       seoTitle: (buckets.seoTitle.join(" ").trim() || title).slice(0, 255),
       seoDescription: (buckets.seoDescription.join(" ").trim() || effectiveSummary).slice(0, 400),
@@ -196,13 +236,13 @@ export function parseStructuredArticlePaste(rawText: string): ParsedSmartPasteAr
   }
 
   // Fallback positional parser for raw unlabeled copy-paste:
-  // Block/line 1 -> Title; short Block/line 2 -> Subheadline; next paragraph -> Summary; rest -> Body
-  const nonEmptyLines = normalized
+  // Block/line 1 -> Title; short Block/line 2 -> Subheadline; next paragraph -> Summary; rest -> Body; trailing comma block -> Tags
+  const rawNonEmptyLines = normalized
     .split("\n")
     .map((l) => cleanInlineMarkdown(l.replace(/^#{1,6}\s+/, "")))
     .filter(Boolean);
 
-  if (nonEmptyLines.length === 0) {
+  if (rawNonEmptyLines.length === 0) {
     return {
       title: "",
       subheadline: "",
@@ -216,6 +256,8 @@ export function parseStructuredArticlePaste(rawText: string): ParsedSmartPasteAr
     };
   }
 
+  const trailingPositional = extractTrailingTagParagraph(rawNonEmptyLines);
+  const nonEmptyLines = trailingPositional.bodyWithoutTrailingTags;
   const title = nonEmptyLines[0].slice(0, 255);
   let cursor = 1;
   let subheadline = "";
@@ -240,7 +282,7 @@ export function parseStructuredArticlePaste(rawText: string): ParsedSmartPasteAr
     subheadline,
     summary,
     bodyParagraphs,
-    tags: [],
+    tags: trailingPositional.extractedTags,
     location: "",
     seoTitle: title,
     seoDescription: summary.slice(0, 400),

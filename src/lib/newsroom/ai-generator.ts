@@ -318,6 +318,18 @@ function extractInteractionText(json: Record<string, unknown>): string {
   return "";
 }
 
+async function readGoogleErrorSnippet(res: Response): Promise<string> {
+  try {
+    const raw = await res.text();
+    const parsed = JSON.parse(raw) as { error?: { message?: string; status?: string } };
+    const msg = parsed?.error?.message?.trim();
+    if (msg) return msg.slice(0, 160);
+    return raw.trim().slice(0, 120);
+  } catch {
+    return "";
+  }
+}
+
 async function callGeminiWithFallback(params: {
   apiKey: string;
   modelName: string;
@@ -329,80 +341,92 @@ async function callGeminiWithFallback(params: {
   fetchFn: typeof fetch;
 }): Promise<{ text: string; usedModel: string }> {
   const normalized = normalizeGeminiModelName(params.modelName);
+  const rawTrimmed = params.modelName.trim().replace(/^models\//i, "");
   const candidateModels = Array.from(
     new Set([
       normalized,
-      DEFAULT_GEMINI_MODEL,
-      "gemini-3.5-flash-lite",
+      ...(rawTrimmed && rawTrimmed !== normalized ? [rawTrimmed] : []),
       "gemini-2.5-flash",
       "gemini-2.5-flash-lite",
+      DEFAULT_GEMINI_MODEL,
+      "gemini-3.5-flash-lite",
     ]),
   );
 
   const deadline = Date.now() + params.timeoutMs;
   let lastStatus = 0;
+  let lastDetail = "";
 
   for (const model of candidateModels) {
-    const remainingForInteractions = deadline - Date.now();
-    if (remainingForInteractions <= 600) break;
+    const isLegacyGa = /^gemini-2\./i.test(model);
 
-    // 1. Try Interactions API first
-    try {
-      const interactionsRes = await params.fetchFn(
-        "https://generativelanguage.googleapis.com/v1beta/interactions",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-goog-api-key": params.apiKey,
-            "Api-Revision": "2026-05-20",
-          },
-          body: JSON.stringify({
-            model,
-            system_instruction: params.systemPrompt,
-            input: params.userPrompt,
-            response_format: {
-              type: "text",
-              mime_type: "application/json",
-              schema: NEWSROOM_OUTPUT_JSON_SCHEMA,
+    // 1. Try Interactions API first for 3.x models or first compatibility check
+    if (!isLegacyGa || model === normalized) {
+      const remainingForInteractions = deadline - Date.now();
+      if (remainingForInteractions <= 600) break;
+
+      try {
+        const interactionsRes = await params.fetchFn(
+          "https://generativelanguage.googleapis.com/v1beta/interactions",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": params.apiKey,
+              "Api-Revision": "2026-05-20",
             },
-            store: false,
-          }),
-          signal: AbortSignal.timeout(Math.min(9_500, remainingForInteractions)),
-        },
-      );
+            body: JSON.stringify({
+              model,
+              system_instruction: params.systemPrompt,
+              input: params.userPrompt,
+              response_format: {
+                type: "text",
+                mime_type: "application/json",
+                schema: NEWSROOM_OUTPUT_JSON_SCHEMA,
+              },
+              store: false,
+            }),
+            signal: AbortSignal.timeout(Math.min(4_500, remainingForInteractions)),
+          },
+        );
 
-      if (interactionsRes.ok) {
-        const json = (await interactionsRes.json()) as Record<string, unknown>;
-        const extracted = extractInteractionText(json);
-        if (extracted.trim()) return { text: extracted, usedModel: model };
-        const legacyCandidates = json.candidates as
-          | Array<{ content?: { parts?: Array<{ text?: string }> } }>
-          | undefined;
-        const legacyText = legacyCandidates?.[0]?.content?.parts?.[0]?.text ?? "";
-        if (legacyText.trim()) return { text: legacyText, usedModel: model };
-      } else {
-        lastStatus = interactionsRes.status;
-        // Fail fast for this key on auth errors or quota exhaustion so the pool rotates keys immediately
-        if (
-          interactionsRes.status === 401 ||
-          interactionsRes.status === 403 ||
-          interactionsRes.status === 429
-        ) {
-          throw new AiHttpStatusError(
-            `Gemini API त्रुटि (HTTP ${interactionsRes.status})।`,
-            interactionsRes.status,
-          );
+        if (interactionsRes.ok) {
+          const json = (await interactionsRes.json()) as Record<string, unknown>;
+          const extracted = extractInteractionText(json);
+          if (extracted.trim()) return { text: extracted, usedModel: model };
+          const legacyCandidates = json.candidates as
+            | Array<{ content?: { parts?: Array<{ text?: string }> } }>
+            | undefined;
+          const legacyText = legacyCandidates?.[0]?.content?.parts?.[0]?.text ?? "";
+          if (legacyText.trim()) return { text: legacyText, usedModel: model };
+        } else {
+          lastStatus = interactionsRes.status;
+          const snippet = await readGoogleErrorSnippet(interactionsRes);
+          lastDetail = snippet ? `${model}: HTTP ${interactionsRes.status} (${snippet})` : `${model}: HTTP ${interactionsRes.status}`;
+          if (
+            interactionsRes.status === 401 ||
+            interactionsRes.status === 403 ||
+            interactionsRes.status === 429
+          ) {
+            throw new AiHttpStatusError(
+              `Gemini API त्रुटि — ${lastDetail}`,
+              interactionsRes.status,
+            );
+          }
         }
+      } catch (err) {
+        if (err instanceof AiHttpStatusError) throw err;
+        lastDetail =
+          err instanceof Error && err.message
+            ? `${model} (interactions): ${err.message.slice(0, 120)}`
+            : `${model} (interactions): timeout/network`;
       }
-    } catch (err) {
-      if (err instanceof AiHttpStatusError) throw err;
     }
 
     const remainingForGenerate = deadline - Date.now();
     if (remainingForGenerate <= 600) break;
 
-    // 2. Fallback to standard :generateContent REST endpoint
+    // 2. Standard :generateContent REST endpoint (primary fast path for Gemini 2.5 & fallback)
     try {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
       const res = await params.fetchFn(endpoint, {
@@ -420,7 +444,7 @@ async function callGeminiWithFallback(params: {
             responseMimeType: "application/json",
           },
         }),
-        signal: AbortSignal.timeout(Math.min(10_500, remainingForGenerate)),
+        signal: AbortSignal.timeout(Math.min(9_000, remainingForGenerate)),
       });
 
       if (res.ok) {
@@ -431,22 +455,28 @@ async function callGeminiWithFallback(params: {
         if (text.trim()) return { text, usedModel: model };
       } else {
         lastStatus = res.status;
+        const snippet = await readGoogleErrorSnippet(res);
+        lastDetail = snippet ? `${model}: HTTP ${res.status} (${snippet})` : `${model}: HTTP ${res.status}`;
         if (res.status === 401 || res.status === 403 || res.status === 429) {
           throw new AiHttpStatusError(
-            `Gemini API त्रुटि (HTTP ${res.status})।`,
+            `Gemini API त्रुटि — ${lastDetail}`,
             res.status,
           );
         }
       }
     } catch (err) {
       if (err instanceof AiHttpStatusError) throw err;
+      lastDetail =
+        err instanceof Error && err.message
+          ? `${model}: ${err.message.slice(0, 120)}`
+          : `${model}: timeout/network`;
     }
   }
 
   throw new AiHttpStatusError(
     lastStatus === 404
-      ? `Gemini मॉडल उपलब्ध नहीं मिला (HTTP 404)।`
-      : `Gemini API त्रुटि (HTTP ${lastStatus || 503})।`,
+      ? `Gemini मॉडल उपलब्ध नहीं मिला (HTTP 404) — ${lastDetail}`
+      : `Gemini API त्रुटि (${lastDetail || `HTTP ${lastStatus || 503}`})।`,
     lastStatus || 503,
   );
 }
@@ -569,14 +599,14 @@ export async function generateHindiNewsWithApiPool(params: {
     );
   }
 
-  const totalDeadline = Date.now() + (params.config.timeoutMs ?? 24_000);
+  const totalDeadline = Date.now() + (params.config.timeoutMs ?? 26_000);
   let lastError: Error | null = null;
 
   for (const keyEntry of params.keys) {
     const remainingMs = totalDeadline - Date.now();
     if (remainingMs <= 1200) break;
 
-    const perKeyTimeout = Math.min(12_000, remainingMs);
+    const perKeyTimeout = Math.min(18_000, remainingMs);
     try {
       const output = await generateHindiNewsWithProvider(params.input, {
         ...params.config,
@@ -611,9 +641,10 @@ export async function testPoolKeyConnectivity(params: {
   const fetchFn = params.fetchImpl ?? fetch;
 
   if (params.provider === "gemini") {
+    const rawTrimmed = (params.modelName ?? "").trim().replace(/^models\//i, "");
     const candidateModels = Array.from(
       new Set([
-        normalizeGeminiModelName(params.modelName),
+        ...(rawTrimmed ? [rawTrimmed] : []),
         "gemini-2.5-flash",
         "gemini-2.5-flash-lite",
         DEFAULT_GEMINI_MODEL,
@@ -621,6 +652,7 @@ export async function testPoolKeyConnectivity(params: {
       ]),
     );
     let lastStatus = 500;
+    let lastSnippet = "";
     for (const model of candidateModels) {
       try {
         const res = await fetchFn(
@@ -647,23 +679,25 @@ export async function testPoolKeyConnectivity(params: {
           };
         }
         lastStatus = res.status;
-        if (res.status === 401 || res.status === 403) {
+        lastSnippet = await readGoogleErrorSnippet(res);
+        if (res.status === 401 || res.status === 403 || res.status === 400) {
           return {
             ok: false,
             statusCode: res.status,
             modelTested: model,
-            message: `API कुंजी अमान्य या अवरुद्ध है (HTTP ${res.status})।`,
+            message: `API कुंजी अमान्य/अवरुद्ध (HTTP ${res.status})${lastSnippet ? `: ${lastSnippet}` : "।"}`,
           };
         }
-      } catch {
+      } catch (err) {
         lastStatus = 504;
+        lastSnippet = err instanceof Error ? err.message.slice(0, 120) : "timeout";
       }
     }
     return {
       ok: false,
       statusCode: lastStatus,
       modelTested: candidateModels[0],
-      message: `Gemini परीक्षण असफल (HTTP ${lastStatus})।`,
+      message: `Gemini परीक्षण असफल (HTTP ${lastStatus})${lastSnippet ? `: ${lastSnippet}` : "।"}`,
     };
   }
 
