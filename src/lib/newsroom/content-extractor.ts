@@ -6,7 +6,26 @@ export interface ExtractedArticleContent {
   status: "extracted" | "failed" | "skipped";
   text: string | null;
   contentHash: string | null;
+  imageUrl?: string | null;
   error: string | null;
+}
+
+export function extractMetaImageFromHtml(html: string, baseUrl: string): string | null {
+  const metaMatch =
+    html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) ??
+    html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i) ??
+    html.match(/<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)["']/i) ??
+    html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+name=["']twitter:image["']/i);
+  const raw = metaMatch?.[1] ? decodeXmlEntities(metaMatch[1]).trim() : "";
+  if (!raw) return null;
+  try {
+    const resolved = new URL(raw, baseUrl);
+    return resolved.protocol === "http:" || resolved.protocol === "https:"
+      ? resolved.toString().slice(0, 500)
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 export function extractCleanTextFromHtml(html: string): string {
@@ -59,11 +78,13 @@ export async function extractArticleContentFromUrl(
 
     if (res.status >= 200 && res.status < 400 && res.text.trim()) {
       const extracted = extractCleanTextFromHtml(res.text);
+      const imageUrl = extractMetaImageFromHtml(res.text, res.finalUrl);
       if (extracted.length >= 80) {
         return {
           status: "extracted",
           text: extracted,
           contentHash: sha256Hex(extracted),
+          imageUrl,
           error: null,
         };
       }

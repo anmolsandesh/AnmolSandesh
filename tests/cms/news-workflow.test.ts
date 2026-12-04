@@ -464,3 +464,49 @@ test("Reporter revision loop preserves feedback, supporting notes, source URL, a
   const approvedArticle = ((await approveRes.json()) as { data: { status: string } }).data;
   assert.equal(approvedArticle.status, "approved");
 });
+
+test("PATCH /api/news/[id] updates additionalImages gallery and sourceAttribution", async () => {
+  const { depsFor } = await setupCmsTestHarness();
+
+  const createRes = await handleNewsPost(
+    new Request("https://anmolsandesh.org/api/news", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "https://anmolsandesh.org" },
+      body: JSON.stringify({
+        title: "गैलरी व स्रोत अद्यतन परीक्षण समाचार",
+        summary: "अतिरिक्त चित्रों और स्रोत एट्रिब्यूशन अपडेट की जाँच हेतु परीक्षण सारांश।",
+        content: ["यह पहला अनुच्छेद है।"],
+        categorySlug: "desh",
+        sourceAttribution: "बाहरी स्रोत",
+      }),
+    }),
+    depsFor("ed-1"),
+  );
+  assert.equal(createRes.status, 201);
+  const created = ((await createRes.json()) as { data: { id: string } }).data;
+
+  const patchRes = await handleNewsItemPatch(
+    new Request(`https://anmolsandesh.org/api/news/${created.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Origin: "https://anmolsandesh.org" },
+      body: JSON.stringify({
+        additionalImages: [
+          "https://anmolsandesh.org/uploads/gallery-1.jpg",
+          "https://anmolsandesh.org/uploads/gallery-2.png",
+        ],
+        sourceAttribution: "",
+      }),
+    }),
+    created.id,
+    depsFor("ed-1"),
+  );
+  assert.equal(patchRes.status, 200);
+  const updated = ((await patchRes.json()) as {
+    data: { additionalImages?: string[]; sourceAttribution?: string };
+  }).data;
+  assert.deepEqual(updated.additionalImages, [
+    "https://anmolsandesh.org/uploads/gallery-1.jpg",
+    "https://anmolsandesh.org/uploads/gallery-2.png",
+  ]);
+  assert.equal(updated.sourceAttribution, "");
+});

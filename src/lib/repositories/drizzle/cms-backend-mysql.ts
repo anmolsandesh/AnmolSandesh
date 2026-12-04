@@ -19,6 +19,7 @@ import {
   activityLogs,
   articleAuthors,
   articleCategories,
+  articleImages,
   articleRevisions,
   articleSources,
   articles,
@@ -147,7 +148,7 @@ export function createDrizzleCmsBackend(db: AppDatabase): CmsBackend {
       ),
     );
 
-    const [catRows, subRows, authorRows, tagJoinRows, sourceRows, userRows] = await Promise.all([
+    const [catRows, subRows, authorRows, tagJoinRows, sourceRows, imageRows, userRows] = await Promise.all([
       db.select().from(categories).where(inArray(categories.id, catIds)),
       subIds.length > 0
         ? db.select().from(subcategories).where(inArray(subcategories.id, subIds))
@@ -159,6 +160,16 @@ export function createDrizzleCmsBackend(db: AppDatabase): CmsBackend {
         .innerJoin(tags, eq(articleTags.tagId, tags.id))
         .where(inArray(articleTags.articleId, articleIds)),
       db.select().from(articleSources).where(inArray(articleSources.articleId, articleIds)),
+      db
+        .select()
+        .from(articleImages)
+        .where(
+          and(
+            inArray(articleImages.articleId, articleIds),
+            eq(articleImages.usageType, "gallery"),
+          ),
+        )
+        .orderBy(asc(articleImages.sortOrder)),
       userIds.length > 0
         ? db
             .select({ id: users.id, name: users.name, email: users.email })
@@ -182,6 +193,12 @@ export function createDrizzleCmsBackend(db: AppDatabase): CmsBackend {
       const list = tagsByArticleId.get(tj.articleId) ?? [];
       list.push(tj.tagName);
       tagsByArticleId.set(tj.articleId, list);
+    }
+    const galleryByArticleId = new Map<string, string[]>();
+    for (const img of imageRows) {
+      const list = galleryByArticleId.get(img.articleId) ?? [];
+      list.push(img.imageUrl);
+      galleryByArticleId.set(img.articleId, list);
     }
 
     return rows.map((row): NewsArticle => {
@@ -215,6 +232,7 @@ export function createDrizzleCmsBackend(db: AppDatabase): CmsBackend {
         imageAlt: row.featuredImageAlt ?? row.title,
         imageCaption: row.featuredImageCaption ?? undefined,
         imageAttribution: row.featuredImageAttribution ?? undefined,
+        additionalImages: galleryByArticleId.get(row.id),
         publishedAt: pubDate.toISOString(),
         createdAt: row.createdAt.toISOString(),
         updatedAt: row.updatedAt.toISOString(),
@@ -563,6 +581,18 @@ export function createDrizzleCmsBackend(db: AppDatabase): CmsBackend {
             .onDuplicateKeyUpdate({ set: { tagId: sql`VALUES(tag_id)` } });
         }
 
+        if (input.additionalImages && input.additionalImages.length > 0) {
+          for (let idx = 0; idx < input.additionalImages.length; idx += 1) {
+            await tx.insert(articleImages).values({
+              id: crypto.randomUUID(),
+              articleId,
+              imageUrl: input.additionalImages[idx],
+              usageType: "gallery",
+              sortOrder: idx,
+            });
+          }
+        }
+
         await writeAuditTx(tx, {
           actor,
           action: "news.created",
@@ -678,10 +708,70 @@ export function createDrizzleCmsBackend(db: AppDatabase): CmsBackend {
             await tx.insert(articleSources).values({
               id: crypto.randomUUID(),
               articleId: id,
-              sourceName: patch.sourceAttribution || "संवाददाता स्रोत संदर्भ",
+              sourceName: patch.sourceAttribution || "संपादकीय संदर्भ",
               sourceType: existing.sourceType,
               sourceUrl: patch.sourceUrl ?? null,
               attributionText: patch.sourceAttribution ?? null,
+            });
+          }
+        }
+
+        if (patch.author !== undefined && patch.author.trim()) {
+          await tx
+            .delete(articleAuthors)
+            .where(
+              and(
+                eq(articleAuthors.articleId, id),
+                eq(articleAuthors.sortOrder, 0),
+              ),
+            );
+          await tx.insert(articleAuthors).values({
+            id: crypto.randomUUID(),
+            articleId: id,
+            userId: actor.userId,
+            bylineName: patch.author.trim().slice(0, 120),
+            authorRole: "primary_author",
+            sortOrder: 0,
+          });
+        }
+
+        if (Array.isArray(patch.tags)) {
+          await tx.delete(articleTags).where(eq(articleTags.articleId, id));
+          for (const tagLabel of patch.tags) {
+            const trimmedTag = tagLabel.trim();
+            if (!trimmedTag) continue;
+            const slug = toSafeSlug(trimmedTag, "tag");
+            const tagId = stableUuid(`tag:${slug}`);
+            await tx
+              .insert(tags)
+              .values({ id: tagId, slug, name: trimmedTag })
+              .onDuplicateKeyUpdate({ set: { name: sql`VALUES(name)` } });
+            await tx
+              .insert(articleTags)
+              .values({ articleId: id, tagId })
+              .onDuplicateKeyUpdate({ set: { tagId: sql`VALUES(tag_id)` } });
+          }
+        }
+
+        if ("additionalImages" in patch) {
+          await tx
+            .delete(articleImages)
+            .where(
+              and(
+                eq(articleImages.articleId, id),
+                eq(articleImages.usageType, "gallery"),
+              ),
+            );
+          const galleryList = Array.isArray(patch.additionalImages)
+            ? patch.additionalImages
+            : [];
+          for (let idx = 0; idx < galleryList.length; idx += 1) {
+            await tx.insert(articleImages).values({
+              id: crypto.randomUUID(),
+              articleId: id,
+              imageUrl: galleryList[idx],
+              usageType: "gallery",
+              sortOrder: idx,
             });
           }
         }

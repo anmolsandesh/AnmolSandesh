@@ -84,12 +84,13 @@ export default function AiNewsroomPage() {
 
   // Imported articles filter & AI generation selection
   const [sourceFilter, setSourceFilter] = useState<string>("all");
+  const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [selectedCatByArticle, setSelectedCatByArticle] = useState<Record<string, string>>({});
   const [expandedArticleId, setExpandedArticleId] = useState<string | null>(null);
 
   // AI provider settings form
   const [cfgProvider, setCfgProvider] = useState<AiProviderType>("gemini");
-  const [cfgModel, setCfgModel] = useState("gemini-2.5-flash");
+  const [cfgModel, setCfgModel] = useState("gemini-3.8-flash");
   const [cfgBaseUrl, setCfgBaseUrl] = useState("");
   const [cfgTemp, setCfgTemp] = useState(0.3);
   const [cfgMaxTokens, setCfgMaxTokens] = useState(2200);
@@ -223,6 +224,45 @@ export default function AiNewsroomPage() {
     { id: "review", label: `संपादकीय समीक्षा (${results.length})`, show: true },
     { id: "settings", label: "AI सेटिंग्स", show: canAiSettings },
   ];
+
+  const selectableCategories =
+    categories.filter((c) => c.slug !== "home").length > 0
+      ? categories.filter((c) => c.slug !== "home")
+      : categories;
+
+  function resolveCategoryMetaForSource(src?: RssSourceDTO): CategoryOption | undefined {
+    const slug = src?.categorySlugs?.[0];
+    return (
+      selectableCategories.find((c) => c.slug === slug) ??
+      categories.find((c) => c.slug === slug) ??
+      selectableCategories[0]
+    );
+  }
+
+  function resolveArticleDefaultCategory(art: ImportedArticleDTO): CategoryOption | undefined {
+    const chosenId = selectedCatByArticle[art.id];
+    if (chosenId) {
+      const explicit = categories.find((c) => c.id === chosenId);
+      if (explicit) return explicit;
+    }
+    const parentSource = sources.find((s) => s.id === art.sourceId);
+    return resolveCategoryMetaForSource(parentSource);
+  }
+
+  const filteredImportedArticles = articles.filter((art) => {
+    if (sourceFilter !== "all" && art.sourceId !== sourceFilter) {
+      return false;
+    }
+    if (categoryFilter !== "all") {
+      const parentSource = sources.find((s) => s.id === art.sourceId);
+      const effectiveCat = resolveArticleDefaultCategory(art);
+      const sourceHasCat = parentSource?.categorySlugs?.includes(categoryFilter) ?? false;
+      if (effectiveCat?.slug !== categoryFilter && !sourceHasCat) {
+        return false;
+      }
+    }
+    return true;
+  });
 
   const metricCards = metrics
     ? [
@@ -410,6 +450,7 @@ export default function AiNewsroomPage() {
                     setNewSrcFeed("");
                     if (data.source?.id) {
                       setSourceFilter(data.source.id);
+                      setCategoryFilter(newSrcCategorySlug || "all");
                       setTab("articles");
                     }
                     setNotice({
@@ -460,7 +501,7 @@ export default function AiNewsroomPage() {
                     onChange={(e) => setNewSrcCategorySlug(e.target.value)}
                     className="rounded-lg border border-border bg-background px-3 py-2 text-sm"
                   >
-                    {categories.map((c) => (
+                    {selectableCategories.map((c) => (
                       <option key={c.slug} value={c.slug}>
                         श्रेणी: {c.nameHi}
                       </option>
@@ -548,6 +589,14 @@ export default function AiNewsroomPage() {
                             वेब→RSS कनवर्टर
                           </span>
                         )}
+                        {(() => {
+                          const srcCat = resolveCategoryMetaForSource(src);
+                          return srcCat ? (
+                            <span className="rounded-full border border-[#cddefc] bg-white px-2 py-0.5 text-[11px] font-bold text-[#0c306a]">
+                              श्रेणी: {srcCat.nameHi}
+                            </span>
+                          ) : null;
+                        })()}
                         <span className="text-xs text-muted">
                           अंतराल: {src.fetchIntervalMinutes} मिनट • कुल लेख: {src.totalFetched}
                         </span>
@@ -563,6 +612,7 @@ export default function AiNewsroomPage() {
                         type="button"
                         onClick={() => {
                           setSourceFilter(src.id);
+                          setCategoryFilter(src.categorySlugs?.[0] ?? "all");
                           setTab("articles");
                         }}
                         className="rounded-lg border border-[#0c306a] px-3 py-1.5 text-xs font-semibold text-[#0c306a] hover:bg-[#eef4ff] cursor-pointer"
@@ -689,20 +739,32 @@ export default function AiNewsroomPage() {
                 value={discoverUrl}
                 onChange={(e) => setDiscoverUrl(e.target.value)}
                 placeholder="https://www.naidunia.com/madhya-pradesh"
-                className="sm:col-span-6 rounded-lg border border-border bg-background px-3 py-2 text-sm"
+                className="sm:col-span-5 rounded-lg border border-border bg-background px-3 py-2 text-sm"
               />
               <input
                 value={confirmName}
                 onChange={(e) => setConfirmName(e.target.value)}
-                placeholder="स्रोत नाम (वैकल्पिक)"
+                placeholder="चैनल का नाम (जैसे: नईदुनिया)"
                 className="sm:col-span-3 rounded-lg border border-border bg-background px-3 py-2 text-sm"
               />
+              <select
+                aria-label="वेब लिंक श्रेणी चुनें"
+                value={confirmCategorySlug}
+                onChange={(e) => setConfirmCategorySlug(e.target.value)}
+                className="sm:col-span-2 rounded-lg border border-border bg-background px-2.5 py-2 text-xs font-semibold"
+              >
+                {selectableCategories.map((c) => (
+                  <option key={c.slug} value={c.slug}>
+                    श्रेणी: {c.nameHi}
+                  </option>
+                ))}
+              </select>
               <button
                 type="submit"
                 disabled={busyAction === "discover"}
-                className="sm:col-span-3 rounded-lg bg-[#0c306a] px-5 py-2 text-xs sm:text-sm font-bold text-white cursor-pointer disabled:opacity-60"
+                className="sm:col-span-2 rounded-lg bg-[#0c306a] px-4 py-2 text-xs sm:text-sm font-bold text-white cursor-pointer disabled:opacity-60"
               >
-                {busyAction === "discover" ? "RSS बन रहा है..." : "RSS फ़ीड में बदलें"}
+                {busyAction === "discover" ? "RSS बन रहा है..." : "RSS में बदलें"}
               </button>
             </form>
 
@@ -753,6 +815,7 @@ export default function AiNewsroomPage() {
                           });
                           if (data.source?.id) {
                             setSourceFilter(data.source.id);
+                            setCategoryFilter(confirmCategorySlug || "all");
                           }
                           setTab("articles");
                           setNotice({
@@ -777,7 +840,7 @@ export default function AiNewsroomPage() {
                     onChange={(e) => setConfirmCategorySlug(e.target.value)}
                     className="rounded-lg border border-border bg-white px-3 py-2 text-xs font-semibold"
                   >
-                    {categories.map((c) => (
+                    {selectableCategories.map((c) => (
                       <option key={c.slug} value={c.slug}>
                         अनमोल संदेश लक्ष्य श्रेणी: {c.nameHi}
                       </option>
@@ -873,6 +936,7 @@ export default function AiNewsroomPage() {
                             setDiscoverUrl("");
                             if (data.source?.id) {
                               setSourceFilter(data.source.id);
+                              setCategoryFilter(confirmCategorySlug || "all");
                             }
                             setTab("articles");
                             setNotice({
@@ -896,44 +960,65 @@ export default function AiNewsroomPage() {
         {/* TAB 4: FETCHED ARTICLES */}
         {tab === "articles" && (
           <div className="space-y-4">
-            <div className="rounded-xl border border-border bg-surface p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="rounded-xl border border-border bg-surface p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div>
                 <p className="text-sm font-bold text-foreground">
-                  आयातित श्रेणी समाचार सूची
+                  आयातित श्रेणी समाचार सूची ({filteredImportedArticles.length})
                 </p>
                 <p className="text-xs text-muted">
-                  किसी भी खबर को सीधे अनमोल संदेश के एडिटेबल फॉर्मेट में खोलें, रीराइट करें और प्रकाशित करें।
+                  चैनल और श्रेणी चुनें, फिर किसी भी खबर को सीधे अनमोल संदेश के एडिटेबल फॉर्मेट में खोलकर रीराइट व प्रकाशित करें।
                 </p>
               </div>
-              <select
-                aria-label="चैनल या स्रोत फ़िल्टर"
-                value={sourceFilter}
-                onChange={(e) => setSourceFilter(e.target.value)}
-                className="rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-semibold"
-              >
-                <option value="all">सभी स्रोत ({articles.length})</option>
-                {sources.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} ({articles.filter((a) => a.sourceId === s.id).length})
-                  </option>
-                ))}
-              </select>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="चैनल चुनें"
+                  value={sourceFilter}
+                  onChange={(e) => setSourceFilter(e.target.value)}
+                  className="rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-semibold"
+                >
+                  <option value="all">सभी चैनल ({articles.length})</option>
+                  {sources.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      चैनल: {s.name} ({articles.filter((a) => a.sourceId === s.id).length})
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="श्रेणी चुनें"
+                  value={categoryFilter}
+                  onChange={(e) => setCategoryFilter(e.target.value)}
+                  className="rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-semibold"
+                >
+                  <option value="all">सभी श्रेणियाँ ({articles.length})</option>
+                  {selectableCategories.map((c) => (
+                    <option key={c.slug} value={c.slug}>
+                      श्रेणी: {c.nameHi}
+                    </option>
+                  ))}
+                </select>
+                {(sourceFilter !== "all" || categoryFilter !== "all") && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSourceFilter("all");
+                      setCategoryFilter("all");
+                    }}
+                    className="rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium hover:bg-[#eef4ff] cursor-pointer"
+                  >
+                    फ़िल्टर हटाएं
+                  </button>
+                )}
+              </div>
             </div>
 
-            {articles.filter((a) => sourceFilter === "all" || a.sourceId === sourceFilter).length === 0 ? (
+            {filteredImportedArticles.length === 0 ? (
               <div className="rounded-xl border border-border bg-surface p-6 text-center text-sm text-muted">
-                इस स्रोत/फ़िल्टर के लिए अभी कोई आयातित लेख उपलब्ध नहीं है।
+                चुने गए चैनल या श्रेणी के लिए अभी कोई आयातित लेख उपलब्ध नहीं है।
               </div>
             ) : (
-              articles
-                .filter((a) => sourceFilter === "all" || a.sourceId === sourceFilter)
-                .map((art) => {
-                const parentSource = sources.find((s) => s.id === art.sourceId);
-                const sourceDefaultCatId =
-                  categories.find((c) => c.slug === parentSource?.categorySlugs?.[0])?.id ??
-                  categories[0]?.id ??
-                  "";
-                const chosenCat = selectedCatByArticle[art.id] ?? sourceDefaultCatId;
+              filteredImportedArticles.map((art) => {
+                const resolvedCat = resolveArticleDefaultCategory(art);
+                const chosenCat = resolvedCat?.id ?? selectableCategories[0]?.id ?? "";
                 const isExpanded = expandedArticleId === art.id;
                 return (
                   <div
@@ -946,6 +1031,11 @@ export default function AiNewsroomPage() {
                           <span className="rounded bg-[#eef4ff] text-[#0c306a] px-2 py-0.5 font-bold">
                             {art.sourceName}
                           </span>
+                          {resolvedCat && (
+                            <span className="rounded border border-[#cddefc] bg-white text-[#0c306a] px-2 py-0.5 font-bold">
+                              श्रेणी: {resolvedCat.nameHi}
+                            </span>
+                          )}
                           <span className="rounded border border-border px-2 py-0.5 font-semibold">
                             स्थिति: {art.status}
                           </span>
@@ -986,7 +1076,7 @@ export default function AiNewsroomPage() {
                               }
                               className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs"
                             >
-                              {categories.map((c) => (
+                              {selectableCategories.map((c) => (
                                 <option key={c.id} value={c.id}>
                                   {c.nameHi}
                                 </option>
@@ -1414,8 +1504,14 @@ export default function AiNewsroomPage() {
                   required
                   value={cfgModel}
                   onChange={(e) => setCfgModel(e.target.value)}
+                  placeholder="gemini-3.8-flash"
                   className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
                 />
+                {cfgProvider === "gemini" && (
+                  <p className="mt-1 text-[11px] text-muted">
+                    अनुशंसित: <code>gemini-3.8-flash</code> या <code>gemini-3.5-flash-lite</code>
+                  </p>
+                )}
               </div>
             </div>
 

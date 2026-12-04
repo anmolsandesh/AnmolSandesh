@@ -3,7 +3,15 @@ import { and, desc, eq, gte, inArray, isNull, lte, ne, or, sql } from "drizzle-o
 import { getDb, type AppDatabase } from "@/db/client";
 import { getDatabaseRuntimeConfig } from "@/db/config";
 import { activityLogs } from "@/db/schema/admin";
-import { articles, articleSources, categories } from "@/db/schema/news";
+import {
+  articleAuthors,
+  articles,
+  articleSources,
+  articleTags,
+  categories,
+  tags,
+} from "@/db/schema/news";
+import { toSafeSlug, stableUuid } from "@/db/utils";
 import {
   aiGenerationJobs,
   aiGenerationResults,
@@ -30,10 +38,15 @@ import type {
   RssSourceDTO,
 } from "@/types/newsroom";
 import {
+  DEFAULT_GEMINI_MODEL,
   generateHindiNewsWithProvider,
   hasConfiguredAiEnvKey,
+  normalizeGeminiModelName,
 } from "./ai-generator";
-import { extractArticleContentFromUrl } from "./content-extractor";
+import {
+  extractArticleContentFromUrl,
+  extractMetaImageFromHtml,
+} from "./content-extractor";
 import { detectDuplicatesForArticle } from "./duplicate-detector";
 import { parseRssOrAtomFeed } from "./rss-parser";
 import { computeNextRetryDate, isSourceDueForFetch } from "./scheduler";
@@ -906,15 +919,17 @@ export class DrizzleNewsroomRepository {
     if (!row) {
       const provider: AiProviderType =
         (process.env.AI_PROVIDER as AiProviderType) || "gemini";
+      const rawModel = process.env.AI_MODEL || DEFAULT_GEMINI_MODEL;
       return {
         id: "default",
         provider,
-        modelName: process.env.AI_MODEL || "gemini-2.5-flash",
+        modelName:
+          provider === "gemini" ? normalizeGeminiModelName(rawModel) : rawModel,
         baseUrl: null,
         temperature: 0.3,
         maxTokens: 2200,
         editorialInstructions:
-          "तथ्यात्मक, निष्पक्ष और सहज हिंदी पत्रकारिता शैली में लिखें।",
+          "अनमोल संदेश पाठकों के लिए तथ्यात्मक, निष्पक्ष और सहज हिंदी पत्रकारिता शैली में मौलिक रूप से लिखें। किसी बाहरी चैनल का नाम न लिखें।",
         isActive: true,
         hasConfiguredEnvKey: hasConfiguredAiEnvKey(provider),
         updatedAt: new Date().toISOString(),
@@ -924,7 +939,10 @@ export class DrizzleNewsroomRepository {
     return {
       id: row.id,
       provider: row.provider,
-      modelName: row.modelName,
+      modelName:
+        row.provider === "gemini"
+          ? normalizeGeminiModelName(row.modelName)
+          : row.modelName,
       baseUrl: row.baseUrl,
       temperature: row.temperatureTenths / 10,
       maxTokens: row.maxTokens,
@@ -1361,6 +1379,32 @@ export class DrizzleNewsroomRepository {
     const wordCount = contentText.split(/\s+/).filter(Boolean).length;
     const readTimeMinutes = Math.max(1, Math.min(15, Math.ceil(wordCount / 180)));
 
+    let extractedThumbnailUrl: string | null = null;
+    if (result.originalSourceUrl) {
+      try {
+        const imgPage = await safeFetchText(result.originalSourceUrl, {
+          timeoutMs: 4_000,
+          maxBytes: 1024 * 1024,
+        });
+        if (imgPage.status >= 200 && imgPage.status < 400 && imgPage.text) {
+          extractedThumbnailUrl = extractMetaImageFromHtml(
+            imgPage.text,
+            imgPage.finalUrl,
+          );
+        }
+      } catch {
+        // Fallback smoothly without thumbnail preview
+      }
+    }
+
+    const resultTags = Array.isArray(result.suggestedTagsJson)
+      ? result.suggestedTagsJson
+          .filter((t): t is string => typeof t === "string")
+          .map((t) => t.trim())
+          .filter(Boolean)
+          .slice(0, 12)
+      : [];
+
     await this.db.transaction(async (tx) => {
       await tx.insert(articles).values({
         id: cmsArticleId,
@@ -1371,25 +1415,50 @@ export class DrizzleNewsroomRepository {
         contentBlocksJson: blocks,
         contentText,
         primaryCategoryId: fallbackCat.id,
+        featuredImageUrl: extractedThumbnailUrl,
+        featuredImageAlt: result.hindiHeadline.slice(0, 255),
         featuredImageCaption: result.imageCaption,
-        featuredImageAttribution: result.sourceAttribution,
+        featuredImageAttribution: null,
         workflowStatus,
         sourceType: "ai",
         readTimeMinutes,
         location: result.suggestedLocation,
+        supportingNotes: `संदर्भ लिंक (आंतरिक): ${result.originalSourceUrl}`,
         seoTitle: result.seoTitle,
         seoDescription: result.seoDescription,
         createdBy: actorUserId,
         updatedBy: actorUserId,
       });
 
+      await tx.insert(articleAuthors).values({
+        id: crypto.randomUUID(),
+        articleId: cmsArticleId,
+        userId: actorUserId,
+        bylineName: "अनमोल संदेश डेस्क",
+        authorRole: "primary_author",
+        sortOrder: 0,
+      });
+
+      for (const tagLabel of resultTags) {
+        const slug = toSafeSlug(tagLabel, "tag");
+        const tagId = stableUuid(`tag:${slug}`);
+        await tx
+          .insert(tags)
+          .values({ id: tagId, slug, name: tagLabel })
+          .onDuplicateKeyUpdate({ set: { name: sql`VALUES(name)` } });
+        await tx
+          .insert(articleTags)
+          .values({ articleId: cmsArticleId, tagId })
+          .onDuplicateKeyUpdate({ set: { tagId: sql`VALUES(tag_id)` } });
+      }
+
       await tx.insert(articleSources).values({
         id: crypto.randomUUID(),
         articleId: cmsArticleId,
-        sourceName: result.sourceAttribution.slice(0, 160),
+        sourceName: "अनमोल संदेश संपादकीय संदर्भ",
         sourceType: "ai",
         sourceUrl: result.originalSourceUrl,
-        attributionText: result.sourceAttribution,
+        attributionText: null,
       });
 
       await tx
@@ -1609,8 +1678,25 @@ export class DrizzleNewsroomRepository {
     const title = imp.originalTitle.trim().slice(0, 255);
     const wordCount = contentText.split(/\s+/).filter(Boolean).length;
     const readTimeMinutes = Math.max(1, Math.min(15, Math.ceil(wordCount / 180)));
-    const sourceLabel = source?.name ? `स्रोत: ${source.name}` : "बाहरी वेब स्रोत";
     const cmsArticleId = crypto.randomUUID();
+
+    let extractedThumbnailUrl: string | null = null;
+    if (imp.originalUrl) {
+      try {
+        const imgPage = await safeFetchText(imp.originalUrl, {
+          timeoutMs: 4_000,
+          maxBytes: 1024 * 1024,
+        });
+        if (imgPage.status >= 200 && imgPage.status < 400 && imgPage.text) {
+          extractedThumbnailUrl = extractMetaImageFromHtml(
+            imgPage.text,
+            imgPage.finalUrl,
+          );
+        }
+      } catch {
+        // Fallback smoothly without thumbnail preview
+      }
+    }
 
     await this.db.transaction(async (tx) => {
       await tx.insert(articles).values({
@@ -1621,8 +1707,10 @@ export class DrizzleNewsroomRepository {
         contentBlocksJson: contentBlocks,
         contentText,
         primaryCategoryId: fallbackCat.id,
-        featuredImageAttribution: sourceLabel,
-        supportingNotes: `मूल शीर्षक: ${imp.originalTitle}\nमूल लिंक: ${imp.originalUrl}\nचैनल: ${source?.name ?? "अज्ञात"}`,
+        featuredImageUrl: extractedThumbnailUrl,
+        featuredImageAlt: title,
+        featuredImageAttribution: null,
+        supportingNotes: `मूल शीर्षक: ${imp.originalTitle}\nमूल लिंक (आंतरिक संदर्भ): ${imp.originalUrl}`,
         workflowStatus: "draft",
         sourceType: "rss",
         readTimeMinutes,
@@ -1632,13 +1720,22 @@ export class DrizzleNewsroomRepository {
         updatedBy: input.actorUserId,
       });
 
+      await tx.insert(articleAuthors).values({
+        id: crypto.randomUUID(),
+        articleId: cmsArticleId,
+        userId: input.actorUserId,
+        bylineName: "अनमोल संदेश डेस्क",
+        authorRole: "primary_author",
+        sortOrder: 0,
+      });
+
       await tx.insert(articleSources).values({
         id: crypto.randomUUID(),
         articleId: cmsArticleId,
-        sourceName: source?.name?.slice(0, 160) || "बाहरी वेब स्रोत",
+        sourceName: "अनमोल संदेश संपादकीय संदर्भ",
         sourceType: "rss",
         sourceUrl: imp.originalUrl,
-        attributionText: sourceLabel,
+        attributionText: null,
       });
 
       await tx.insert(activityLogs).values({

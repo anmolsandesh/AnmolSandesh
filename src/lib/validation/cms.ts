@@ -361,6 +361,15 @@ export function validateNewsPatchPayload(
   if (typeof b.isTopStory === "boolean") out.isTopStory = b.isTopStory;
   if (typeof b.isBreaking === "boolean") out.isBreaking = b.isBreaking;
   if (typeof b.isTrending === "boolean") out.isTrending = b.isTrending;
+  if (typeof b.sourceAttribution === "string") {
+    out.sourceAttribution = b.sourceAttribution.trim().slice(0, 255);
+  }
+  if (Array.isArray(b.additionalImages)) {
+    out.additionalImages = b.additionalImages
+      .filter((u): u is string => isValidSafeUrlOrPath(u))
+      .map((u) => u.trim())
+      .slice(0, 12);
+  }
   if (Array.isArray(b.tags)) {
     out.tags = b.tags
       .filter((t): t is string => typeof t === "string")

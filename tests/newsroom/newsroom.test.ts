@@ -3,10 +3,15 @@ import test from "node:test";
 import { ALL_ADMIN_ROLES, hasPermission } from "@/lib/admin/permissions";
 import {
   buildAiNewsroomPrompts,
+  DEFAULT_GEMINI_MODEL,
   generateHindiNewsWithProvider,
+  normalizeGeminiModelName,
   parseAndValidateAiResponse,
 } from "@/lib/newsroom/ai-generator";
-import { extractArticleContentFromUrl } from "@/lib/newsroom/content-extractor";
+import {
+  extractArticleContentFromUrl,
+  extractMetaImageFromHtml,
+} from "@/lib/newsroom/content-extractor";
 import { detectDuplicatesForArticle } from "@/lib/newsroom/duplicate-detector";
 import { discoverFeedsFromWebsiteUrl } from "@/lib/newsroom/feed-discovery";
 import { parseRssOrAtomFeed } from "@/lib/newsroom/rss-parser";
@@ -386,4 +391,128 @@ test("7-role RBAC matrix enforces least-privilege permissions for AI Newsroom", 
     assert.equal(hasPermission(role, "newsroom:generate"), expected[role].generate);
     assert.equal(hasPermission(role, "newsroom:ai_settings"), expected[role].aiSettings);
   }
+});
+
+test("Gemini model normalization upgrades legacy models to Gemini 3.8 Flash", () => {
+  assert.equal(DEFAULT_GEMINI_MODEL, "gemini-3.8-flash");
+  assert.equal(normalizeGeminiModelName(null), "gemini-3.8-flash");
+  assert.equal(normalizeGeminiModelName("gemini-2.5-flash"), "gemini-3.8-flash");
+  assert.equal(normalizeGeminiModelName("models/gemini-2.0-flash"), "gemini-3.8-flash");
+  assert.equal(normalizeGeminiModelName("gemini-1.5-pro"), "gemini-3.8-flash");
+  assert.equal(normalizeGeminiModelName("gemini-1.5-pro-latest"), "gemini-4-argon");
+  assert.equal(normalizeGeminiModelName("models/gemini-3.5-flash-lite"), "gemini-3.5-flash-lite");
+});
+
+test("Gemini Interactions API fallback handles 404 and strips third-party source attribution", async () => {
+  const prevKey = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = "test-key-interactions";
+
+  const seenUrls: string[] = [];
+  const seenHeaders: Array<string | null> = [];
+
+  try {
+    const samplePayload = JSON.stringify({
+      hindiHeadline: "अनमोल संदेश विशेष: इंदौर-बुधनी रेल परियोजना के 60 पुल तैयार",
+      hindiSubheadline: "नई रेल लाइन से मध्य प्रदेश के सात जिलों को सीधा लाभ मिलेगा",
+      shortSummary: "इंदौर-बुधनी नई रेल लाइन परियोजना में 60 से अधिक पुलों का निर्माण पूरा हो चुका है और क्षेत्रीय संपर्क तेज होगा।",
+      fullArticleBlocks: [
+        "मध्य प्रदेश के सात प्रमुख जिलों को जोड़ने वाली 198 किलोमीटर लंबी इंदौर-बुधनी रेल लाइन का कार्य तेजी से आगे बढ़ रहा है।",
+        "परियोजना के अंतर्गत छोटे-बड़े कुल 60 ब्रिज बनकर तैयार हो चुके हैं जिससे आगामी चरण के ट्रैक बिछाने का मार्ग प्रशस्त हुआ है।",
+        "स्थानीय यात्रियों और माल परिवहन दोनों के लिए यह कॉरिडोर समय और लागत में उल्लेखनीय बचत प्रदान करेगा।",
+      ],
+      suggestedCategorySlug: "madhya-pradesh",
+      suggestedTags: ["मध्य प्रदेश", "रेल परियोजना", "इंदौर"],
+      seoTitle: "इंदौर-बुधनी रेल लाइन: 60 पुल तैयार",
+      seoDescription: "इंदौर-बुधनी नई रेल परियोजना से मध्य प्रदेश के सात जिलों को नया रेल संपर्क मिलेगा।",
+      suggestedImageDescription: "Editorial graphic showing modern railway bridge construction in Madhya Pradesh",
+      imageCaption: "इंदौर-बुधनी रेल परियोजना के नवनिर्मित पुल",
+      sourceAttribution: "स्रोत: बाहरी चैनल",
+    });
+
+    const result = await generateHindiNewsWithProvider(
+      {
+        originalTitle: "एमपी के 7 जिलों को बड़ा तोहफा",
+        extractedContent: "इंदौर-बुधनी रेल लाइन में 60 ब्रिज तैयार हो चुके हैं।",
+        sourceUrl: "https://example.org/mp-rail",
+        sourceName: "Naidunia Channel",
+        publishedAt: null,
+        author: null,
+        targetCategorySlug: "madhya-pradesh",
+        targetCategoryName: "मध्य प्रदेश",
+      },
+      {
+        provider: "gemini",
+        modelName: "gemini-2.5-flash",
+        fetchImpl: async (url, init) => {
+          const urlStr = String(url);
+          seenUrls.push(urlStr);
+          const headers = init?.headers as Record<string, string> | undefined;
+          seenHeaders.push(headers?.["Api-Revision"] ?? null);
+
+          if (seenUrls.length === 1) {
+            return new Response(JSON.stringify({ error: { message: "Model not found" } }), { status: 404 });
+          }
+
+          if (urlStr.includes("/v1beta/interactions")) {
+            return new Response(
+              JSON.stringify({
+                outputs: [{ type: "text", text: samplePayload }],
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+          }
+
+          return new Response(
+            JSON.stringify({
+              candidates: [{ content: { parts: [{ text: samplePayload }] } }],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        },
+      },
+    );
+
+    assert.ok(seenUrls[0]?.includes("/v1beta/interactions"));
+    assert.equal(seenHeaders[0], "2026-05-20");
+    assert.equal(result.hindiHeadline, "अनमोल संदेश विशेष: इंदौर-बुधनी रेल परियोजना के 60 पुल तैयार");
+    assert.equal(result.hindiSubheadline, "नई रेल लाइन से मध्य प्रदेश के सात जिलों को सीधा लाभ मिलेगा");
+    assert.equal(result.sourceAttribution, "");
+    assert.deepEqual(result.suggestedTags, ["मध्य प्रदेश", "रेल परियोजना", "इंदौर"]);
+
+    const prompts = buildAiNewsroomPrompts({
+      originalTitle: "शीर्षक",
+      extractedContent: "मुख्य समाचार सामग्री",
+      sourceUrl: "https://example.org/news/1",
+      sourceName: "ThirdPartyNews",
+      publishedAt: null,
+      author: null,
+      targetCategorySlug: "desh",
+      targetCategoryName: "देश",
+    });
+    assert.match(prompts.userPrompt, /अनमोल संदेश/);
+    assert.doesNotMatch(prompts.userPrompt, /Source Name:/);
+  } finally {
+    if (prevKey === undefined) {
+      delete process.env.GEMINI_API_KEY;
+    } else {
+      process.env.GEMINI_API_KEY = prevKey;
+    }
+  }
+});
+
+test("extractMetaImageFromHtml resolves og:image and twitter:image safely", () => {
+  const html = `<!doctype html><html><head>
+    <meta property="og:image" content="/uploads/hero-mp.jpg" />
+  </head><body></body></html>`;
+  assert.equal(
+    extractMetaImageFromHtml(html, "https://news.example.org/story/1"),
+    "https://news.example.org/uploads/hero-mp.jpg",
+  );
+  const twitterHtml = `<!doctype html><html><head>
+    <meta name="twitter:image" content="https://cdn.example.org/pic.webp" />
+  </head><body></body></html>`;
+  assert.equal(
+    extractMetaImageFromHtml(twitterHtml, "https://news.example.org/story/1"),
+    "https://cdn.example.org/pic.webp",
+  );
 });

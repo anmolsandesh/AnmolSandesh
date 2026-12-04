@@ -245,6 +245,35 @@ async function ArticleContent({ params }: ArticlePageProps) {
             ))}
           </div>
 
+          {article.additionalImages && article.additionalImages.length > 0 && (
+            <section
+              aria-label="समाचार से जुड़े अतिरिक्त चित्र"
+              className="mt-6 space-y-3"
+            >
+              <h2 className="font-serif text-base font-bold text-foreground">
+                संबंधित चित्र गैलरी
+              </h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {article.additionalImages.map((imgSrc, idx) => (
+                  <figure
+                    key={`${imgSrc}-${idx}`}
+                    className="rounded-xl overflow-hidden border border-border bg-surface"
+                  >
+                    <div className="aspect-video w-full">
+                      <Image
+                        src={imgSrc}
+                        alt={`${article.title} — चित्र ${idx + 1}`}
+                        width={640}
+                        height={360}
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                  </figure>
+                ))}
+              </div>
+            </section>
+          )}
+
           {/* 16. Inline Article Advertisement Placement */}
           <div className="mt-8">
             <AdSlot variant="banner" label="लेख मध्य विज्ञापन स्थान (In-Article Ad)" />

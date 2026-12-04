@@ -66,29 +66,39 @@ export async function POST(request: Request) {
       );
     }
 
-    const rewritten = await generateHindiNewsWithProvider(
-      {
-        originalTitle: title || combinedText.slice(0, 120),
-        extractedContent: combinedText || title,
-        sourceUrl,
-        sourceName,
-        publishedAt: null,
-        author: null,
-        targetCategorySlug: categorySlug,
-        targetCategoryName: categoryName,
-        editorialInstructions:
-          editorialInstructions ?? config.editorialInstructions,
-      },
-      {
-        provider: config.provider,
-        modelName: config.modelName,
-        baseUrl: config.baseUrl,
-        temperature: config.temperature,
-        maxTokens: config.maxTokens,
-      },
-    );
+    try {
+      const rewritten = await generateHindiNewsWithProvider(
+        {
+          originalTitle: title || combinedText.slice(0, 120),
+          extractedContent: combinedText || title,
+          sourceUrl,
+          sourceName,
+          publishedAt: null,
+          author: null,
+          targetCategorySlug: categorySlug,
+          targetCategoryName: categoryName,
+          editorialInstructions:
+            editorialInstructions ?? config.editorialInstructions,
+        },
+        {
+          provider: config.provider,
+          modelName: config.modelName,
+          baseUrl: config.baseUrl,
+          temperature: config.temperature,
+          maxTokens: config.maxTokens,
+        },
+      );
 
-    return apiOk({ rewritten });
+      return apiOk({ rewritten });
+    } catch (aiErr) {
+      throw new ApiDomainError(
+        422,
+        "AI_GENERATION_FAILED",
+        aiErr instanceof Error
+          ? aiErr.message
+          : "AI रीराइट पूर्ण नहीं हो सका।",
+      );
+    }
   } catch (error) {
     return handleApiFailure(error);
   }

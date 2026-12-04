@@ -12,6 +12,7 @@ import {
   WORKFLOW_STATUS_LABELS,
 } from "@/lib/admin/permissions";
 import { ArticleStatusBadge } from "@/components/admin/StatusBadge";
+import { ArticleMediaSection } from "@/components/admin/ArticleMediaSection";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
 import type { ArticleWorkflowStatus, NewsArticle } from "@/types/news";
 
@@ -128,6 +129,7 @@ function ArticleEditorInner({
     mediaItems,
     saveArticle,
     transitionArticleStatus,
+    uploadMediaFile,
   } = useAdmin();
 
   const defaultCat = categories[0]?.slug ?? "desh";
@@ -152,8 +154,8 @@ function ArticleEditorInner({
   const [imageUrl, setImageUrl] = useState(
     existing?.imageUrl ?? "/images/news/lead-digital-india.svg",
   );
-  const [additionalImagesText, setAdditionalImagesText] = useState(
-    existing?.additionalImages?.join("\n") ?? "",
+  const [additionalImages, setAdditionalImages] = useState<string[]>(
+    existing?.additionalImages ?? [],
   );
   const [imageAlt, setImageAlt] = useState(existing?.imageAlt ?? "");
   const [imageCaption, setImageCaption] = useState(existing?.imageCaption ?? "");
@@ -196,7 +198,6 @@ function ArticleEditorInner({
         hasPermission(activeRole, "news:edit_own");
 
   const activeCategoryObj = categories.find((c) => c.slug === categorySlug);
-  const imageMediaOptions = mediaItems.filter((m) => m.mediaType !== "pdf");
   const canRewriteAi =
     canCreateOrEdit && hasPermission(activeRole, "newsroom:generate");
 
@@ -214,7 +215,7 @@ function ArticleEditorInner({
           content: bodyText,
           supportingNotes,
           sourceUrl: sourceUrl || undefined,
-          sourceName: sourceAttribution || "बाहरी समाचार स्रोत",
+          sourceName: "अनमोल संदेश डेस्क",
           categorySlug,
           categoryName: activeCategoryObj?.name ?? categorySlug,
           editorialInstructions: rewriteInstructions.trim() || undefined,
@@ -237,14 +238,16 @@ function ArticleEditorInner({
       if (r.suggestedLocation) {
         setLocation(r.suggestedLocation);
       }
-      if (r.imageCaption && !imageCaption) {
+      if (r.imageCaption) {
         setImageCaption(r.imageCaption);
       }
-      if (r.sourceAttribution && !sourceAttribution) {
-        setSourceAttribution(r.sourceAttribution);
+      setSourceAttribution("");
+      setImageAttribution("");
+      if (!author.trim()) {
+        setAuthor("अनमोल संदेश डेस्क");
       }
       setSaveNotice(
-        "अनमोल संदेश शैली में AI रीराइट तैयार हो गया! कृपया समीक्षा करें और ड्राफ्ट सहेजें या प्रकाशित करें।",
+        "अनमोल संदेश शैली में नया शीर्षक, उप-शीर्षक, सारांश, लेख व टैग तैयार हैं! कृपया जाँचें और सहेजें या प्रकाशित करें।",
       );
     } catch (err: unknown) {
       setFormError(
@@ -268,8 +271,7 @@ function ArticleEditorInner({
       .split(/\n{2,}/)
       .map((p) => p.trim())
       .filter(Boolean);
-    const additionalImages = additionalImagesText
-      .split("\n")
+    const cleanedAdditionalImages = additionalImages
       .map((u) => u.trim())
       .filter(Boolean);
     const tags = tagsText
@@ -297,7 +299,7 @@ function ArticleEditorInner({
       imageAlt: imageAlt.trim() || title.trim(),
       imageCaption: imageCaption.trim() || undefined,
       imageAttribution: imageAttribution.trim() || undefined,
-      additionalImages: additionalImages.length > 0 ? additionalImages : undefined,
+      additionalImages: cleanedAdditionalImages.length > 0 ? cleanedAdditionalImages : [],
       publishedAt: publishedAt ? `${publishedAt}:00+05:30` : new Date().toISOString(),
       updatedAt: existing ? new Date().toISOString() : undefined,
       publishedTimeLabel: existing?.publishedTimeLabel ?? "अभी सहेजा गया",
@@ -529,104 +531,46 @@ function ArticleEditorInner({
               />
             </div>
 
-            {/* Media & Attribution */}
-            <fieldset className="border-t border-border pt-4 space-y-4">
-              <legend className="text-sm font-bold text-foreground">चित्र व स्रोत विवरण</legend>
+            {/* Media, Visual Thumbnail Box, Thumbnail Maker & Additional Photos */}
+            <ArticleMediaSection
+              headline={title}
+              categoryName={activeCategoryObj?.name ?? categorySlug}
+              imageUrl={imageUrl}
+              onChangeImageUrl={setImageUrl}
+              imageAlt={imageAlt}
+              onChangeImageAlt={setImageAlt}
+              imageCaption={imageCaption}
+              onChangeImageCaption={setImageCaption}
+              imageAttribution={imageAttribution}
+              onChangeImageAttribution={setImageAttribution}
+              additionalImages={additionalImages}
+              onChangeAdditionalImages={setAdditionalImages}
+              mediaItems={mediaItems}
+              onUploadMedia={uploadMediaFile}
+            />
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label htmlFor="art-img" className="block text-xs font-semibold mb-1">
-                    फ़ीचर्ड इमेज चुनें / URL
-                  </label>
-                  <select
-                    id="art-img"
-                    value={imageUrl}
-                    onChange={(e) => setImageUrl(e.target.value)}
-                    className="w-full min-h-[40px] rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground"
-                  >
-                    <option value="/images/news/lead-digital-india.svg">
-                      डिफ़ॉल्ट संपादकीय चित्र (Lead Graphic)
-                    </option>
-                    {imageMediaOptions.map((m) => (
-                      <option key={m.id} value={m.url}>
-                        {m.filename} ({m.dimensions})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label htmlFor="art-img-alt" className="block text-xs font-semibold mb-1">
-                    इमेज Alt टेक्स्ट
-                  </label>
-                  <input
-                    id="art-img-alt"
-                    type="text"
-                    value={imageAlt}
-                    onChange={(e) => setImageAlt(e.target.value)}
-                    placeholder="चित्र का वर्णनात्मक विवरण"
-                    className="w-full min-h-[40px] rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label htmlFor="art-caption" className="block text-xs font-semibold mb-1">
-                    इमेज कैप्शन
-                  </label>
-                  <input
-                    id="art-caption"
-                    type="text"
-                    value={imageCaption}
-                    onChange={(e) => setImageCaption(e.target.value)}
-                    className="w-full min-h-[40px] rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="art-img-attr" className="block text-xs font-semibold mb-1">
-                    इमेज एट्रिब्यूशन (Credit)
-                  </label>
-                  <input
-                    id="art-img-attr"
-                    type="text"
-                    value={imageAttribution}
-                    onChange={(e) => setImageAttribution(e.target.value)}
-                    className="w-full min-h-[40px] rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label htmlFor="art-extra-imgs" className="block text-xs font-semibold mb-1">
-                  अतिरिक्त चित्र URLs (प्रति पंक्ति एक)
-                </label>
-                <textarea
-                  id="art-extra-imgs"
-                  rows={2}
-                  value={additionalImagesText}
-                  onChange={(e) => setAdditionalImagesText(e.target.value)}
-                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground"
-                />
-              </div>
-
+            {/* Optional Editorial Source Metadata */}
+            <fieldset className="border-t border-border pt-4 space-y-3">
+              <legend className="text-xs font-bold text-muted">
+                स्रोत संदर्भ (वैकल्पिक — अनमोल संदेश लेख पर बाहरी चैनल नाम न लिखें)
+              </legend>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label htmlFor="art-src-attr" className="block text-xs font-semibold mb-1">
-                    स्रोत एट्रिब्यूशन (Source Attribution)
+                    स्रोत एट्रिब्यूशन (वैकल्पिक)
                   </label>
                   <input
                     id="art-src-attr"
                     type="text"
                     value={sourceAttribution}
                     onChange={(e) => setSourceAttribution(e.target.value)}
-                    className="w-full min-h-[40px] rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
+                    placeholder="खाली छोड़ें (अनमोल संदेश डेस्क)"
+                    className="w-full min-h-[38px] rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-foreground"
                   />
                 </div>
                 <div>
                   <label htmlFor="art-src-url" className="block text-xs font-semibold mb-1">
-                    स्रोत URL (वैकल्पिक)
+                    आंतरिक संदर्भ URL (वैकल्पिक)
                   </label>
                   <input
                     id="art-src-url"
@@ -634,7 +578,7 @@ function ArticleEditorInner({
                     value={sourceUrl}
                     onChange={(e) => setSourceUrl(e.target.value)}
                     placeholder="https://..."
-                    className="w-full min-h-[40px] rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground"
+                    className="w-full min-h-[38px] rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-foreground"
                   />
                 </div>
               </div>

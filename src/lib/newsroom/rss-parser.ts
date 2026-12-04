@@ -7,6 +7,7 @@ export interface ParsedFeedItem {
   description: string | null;
   contentHtml: string | null;
   author: string | null;
+  imageUrl?: string | null;
   publishedAt: Date | null;
 }
 
@@ -76,6 +77,22 @@ function extractAtomLink(block: string): string | null {
   return fallbackHref;
 }
 
+function extractItemImageUrl(block: string, baseUrl?: string): string | null {
+  const mediaMatch =
+    block.match(/<enclosure\b[^>]*\burl=["']([^"']+)["']/i) ??
+    block.match(/<media:(?:content|thumbnail)\b[^>]*\burl=["']([^"']+)["']/i);
+  const rawUrl = mediaMatch?.[1] ? decodeXmlEntities(mediaMatch[1]) : null;
+  if (!rawUrl) return null;
+  try {
+    const resolved = baseUrl ? new URL(rawUrl, baseUrl) : new URL(rawUrl);
+    return resolved.protocol === "http:" || resolved.protocol === "https:"
+      ? resolved.toString()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 function parseSafeDate(raw: string | null): Date | null {
   if (!raw) return null;
   const ts = Date.parse(raw);
@@ -131,6 +148,7 @@ export function parseRssOrAtomFeed(xml: string, baseUrl?: string): ParsedFeed {
         description: summaryText,
         contentHtml,
         author: authorName || null,
+        imageUrl: extractItemImageUrl(entry, baseUrl),
         publishedAt: parseSafeDate(extractFirstTag(entry, ["published", "updated"])),
       });
     }
@@ -183,6 +201,7 @@ export function parseRssOrAtomFeed(xml: string, baseUrl?: string): ParsedFeed {
         const a = extractFirstTag(item, ["dc:creator", "author"]);
         return a ? stripHtmlTags(a) : null;
       })(),
+      imageUrl: extractItemImageUrl(item, baseUrl),
       publishedAt: parseSafeDate(extractFirstTag(item, ["pubDate", "dc:date"])),
     });
   }

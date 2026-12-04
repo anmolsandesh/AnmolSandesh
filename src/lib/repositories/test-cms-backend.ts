@@ -209,6 +209,7 @@ export function createInMemoryCmsBackend(seedWithMockData = true): CmsBackend {
         imageAlt: input.imageAlt,
         imageCaption: input.imageCaption,
         imageAttribution: input.imageAttribution,
+        additionalImages: input.additionalImages ? [...input.additionalImages] : [],
         publishedAt: nowIso,
         createdAt: nowIso,
         updatedAt: nowIso,

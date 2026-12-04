@@ -74,6 +74,7 @@ export interface NewsCreateParams {
   imageAlt: string;
   imageCaption?: string;
   imageAttribution?: string;
+  additionalImages?: string[];
   author: string;
   sourceAttribution?: string;
   sourceUrl?: string;
