@@ -19,6 +19,7 @@ import {
 } from "./google";
 import { extractClientIp, loginIpRateLimiter, type SlidingWindowRateLimiter } from "./rate-limit";
 import { AuthConfigurationError, type AuthRepository } from "./repository";
+import { resolvePostLoginDestination } from "./route-guard";
 import {
   authenticateWithGoogleIdentity,
   authenticateWithPassword,
@@ -215,6 +216,7 @@ export async function handleLoginPost(
         data: {
           user: result.user,
           expiresAt: result.expiresAt.toISOString(),
+          redirectTo: resolvePostLoginDestination(result.user),
         },
       },
       { status: 200, headers: NO_STORE_HEADERS },
@@ -308,11 +310,31 @@ export async function handleSessionGet(
   deps: AuthHandlerDeps,
   explicitToken?: string,
 ): Promise<NextResponse> {
+  let isOptional = false;
+  try {
+    isOptional = new URL(request.url).searchParams.get("optional") === "1";
+  } catch {
+    isOptional = false;
+  }
+
+  const unauthenticatedOptionalResponse = () =>
+    NextResponse.json(
+      {
+        ok: true,
+        data: {
+          authenticated: false,
+          user: null,
+        },
+      },
+      { status: 200, headers: NO_STORE_HEADERS },
+    );
+
   const rawToken =
     explicitToken ??
     readCookieFromHeader(request.headers.get("cookie"), SESSION_COOKIE_NAME);
 
   if (!rawToken) {
+    if (isOptional) return unauthenticatedOptionalResponse();
     return NextResponse.json(
       {
         ok: false,
@@ -329,6 +351,7 @@ export async function handleSessionGet(
   try {
     repo = deps.getRepo();
   } catch {
+    if (isOptional) return unauthenticatedOptionalResponse();
     return NextResponse.json(
       {
         ok: false,
@@ -344,6 +367,7 @@ export async function handleSessionGet(
   try {
     const validation = await validateSessionToken(repo, rawToken);
     if (!validation.valid) {
+      if (isOptional) return unauthenticatedOptionalResponse();
       return NextResponse.json(
         {
           ok: false,
@@ -368,6 +392,7 @@ export async function handleSessionGet(
       { status: 200, headers: NO_STORE_HEADERS },
     );
   } catch {
+    if (isOptional) return unauthenticatedOptionalResponse();
     return NextResponse.json(
       {
         ok: false,
@@ -436,9 +461,17 @@ export async function handleGoogleAuthStart(
   }
 
   const reqUrl = new URL(request.url);
+  const entryParam = reqUrl.searchParams.get("entry");
+  const modeParam = reqUrl.searchParams.get("mode");
+  const entryMode =
+    entryParam === "public" || modeParam === "signup" || modeParam === "login"
+      ? "public"
+      : "admin";
   const { tx, signedCookieValue } = createOAuthTransaction(
     googleConfig,
     reqUrl.searchParams.get("next"),
+    Date.now(),
+    entryMode,
   );
   const googleAuthUrl = buildGoogleAuthorizationUrl(googleConfig, tx);
 
@@ -529,7 +562,10 @@ export async function handleGoogleAuthCallback(
       sub: claims.sub,
       email: claims.email,
       emailVerified: claims.emailVerified,
+      name: claims.name,
+      avatarUrl: claims.picture ?? null,
       allowedAdminEmail: googleConfig.allowedAdminEmail,
+      allowPublicSignup: tx.entryMode === "public",
       ipAddress: clientIp,
       userAgent: request.headers.get("user-agent"),
     });
@@ -543,7 +579,8 @@ export async function handleGoogleAuthCallback(
       );
     }
 
-    const successUrl = new URL(tx.nextPath, baseOrigin);
+    const destinationPath = resolvePostLoginDestination(authResult.user, tx.nextPath);
+    const successUrl = new URL(destinationPath, baseOrigin);
     const response = NextResponse.redirect(successUrl, { status: 302 });
     response.headers.set("Cache-Control", NO_STORE_HEADERS["Cache-Control"]);
 

@@ -373,9 +373,10 @@ test("7-role RBAC matrix enforces least-privilege permissions for AI Newsroom", 
     administrator: { view: true, sources: true, fetch: true, generate: true, aiSettings: true },
     editor: { view: true, sources: false, fetch: true, generate: true, aiSettings: false },
     sub_editor: { view: true, sources: false, fetch: false, generate: true, aiSettings: false },
-    reporter: { view: true, sources: false, fetch: false, generate: true, aiSettings: false },
+    reporter: { view: false, sources: false, fetch: false, generate: false, aiSettings: false },
     content_writer: { view: true, sources: false, fetch: false, generate: false, aiSettings: false },
     epaper_manager: { view: false, sources: false, fetch: false, generate: false, aiSettings: false },
+    end_user: { view: false, sources: false, fetch: false, generate: false, aiSettings: false },
   };
 
   for (const role of ALL_ADMIN_ROLES) {

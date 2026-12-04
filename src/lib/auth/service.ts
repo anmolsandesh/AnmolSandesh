@@ -313,16 +313,20 @@ export interface VerifiedGoogleIdentityInput {
   sub: string;
   email: string;
   emailVerified: boolean;
+  name?: string;
+  avatarUrl?: string | null;
   allowedAdminEmail: string;
+  allowPublicSignup?: boolean;
   ipAddress: string | null;
   userAgent: string | null;
   now?: Date;
 }
 
 /**
- * Authenticates an authorized administrator via a cryptographically verified Google OIDC
- * identity. Strictly enforces verified email, exact allowlisting, pre-bootstrapped DB user
- * existence (never auto-creates admins), immutable `google_sub` linking, and audit logging.
+ * Authenticates an existing CMS user, assigned Reporter, or End User via cryptographically
+ * verified Google OIDC identity. When `allowPublicSignup` is true (public site entry), unknown
+ * verified non-admin Google emails self-register strictly as `end_user` (zero CMS permissions).
+ * Google auth alone NEVER creates or elevates Admin, Reporter, or Master Admin privileges.
  */
 export async function authenticateWithGoogleIdentity(
   repo: AuthRepository,
@@ -351,45 +355,71 @@ export async function authenticateWithGoogleIdentity(
     };
   }
 
-  if (!normalizedAllowed || normalizedEmail !== normalizedAllowed) {
-    await repo.writeAuditLog({
-      actorUserId: null,
-      actorName: normalizedEmail || "Unauthorized Google User",
-      actorRoleSlug: "anonymous",
-      action: "auth.google.unauthorized",
-      entityLabel: normalizedEmail || "unknown",
-      status: "warning",
-      details: "Google account rejected by strict ADMIN_ALLOWED_EMAIL allowlist",
-      ipAddress: input.ipAddress,
-      userAgent: input.userAgent,
-    });
-    return {
-      ok: false,
-      httpStatus: 403,
-      code: "UNAUTHORIZED_GOOGLE_ACCOUNT",
-      message: "यह Google खाता अनमोल संदेश प्रशासन के लिए अधिकृत नहीं है।",
-    };
-  }
+  let user = await repo.findUserByEmail(normalizedEmail);
 
-  const user = await repo.findUserByEmail(normalizedEmail);
   if (!user) {
+    // Master Admin / allowlisted admin email must always be pre-bootstrapped, never auto-created
+    if (normalizedAllowed && normalizedEmail === normalizedAllowed) {
+      await repo.writeAuditLog({
+        actorUserId: null,
+        actorName: normalizedEmail,
+        actorRoleSlug: "anonymous",
+        action: "auth.google.account_not_found",
+        entityLabel: normalizedEmail,
+        status: "warning",
+        details: "Authorized email has not been bootstrapped in users table",
+        ipAddress: input.ipAddress,
+        userAgent: input.userAgent,
+      });
+      return {
+        ok: false,
+        httpStatus: 403,
+        code: "ACCOUNT_NOT_BOOTSTRAPPED",
+        message: "प्रशासक खाता डेटाबेस में सक्रिय नहीं है। कृपया पहले एडमिन बूटस्ट्रैप पूर्ण करें।",
+      };
+    }
+
+    if (!input.allowPublicSignup) {
+      await repo.writeAuditLog({
+        actorUserId: null,
+        actorName: normalizedEmail || "Unauthorized Google User",
+        actorRoleSlug: "anonymous",
+        action: "auth.google.unauthorized",
+        entityLabel: normalizedEmail || "unknown",
+        status: "warning",
+        details: "Google account rejected by strict admin-portal allowlist",
+        ipAddress: input.ipAddress,
+        userAgent: input.userAgent,
+      });
+      return {
+        ok: false,
+        httpStatus: 403,
+        code: "UNAUTHORIZED_GOOGLE_ACCOUNT",
+        message: "यह Google खाता अनमोल संदेश प्रशासन के लिए अधिकृत नहीं है।",
+      };
+    }
+
+    // Public self-signup creates strictly an End User with zero CMS privileges
+    user = await repo.createSelfRegisteredEndUser({
+      name: input.name ?? normalizedEmail.split("@")[0] ?? "पाठक",
+      email: normalizedEmail,
+      googleSub: input.sub,
+      avatarUrl: input.avatarUrl ?? null,
+      verifiedAt: now,
+    });
+
     await repo.writeAuditLog({
-      actorUserId: null,
-      actorName: normalizedEmail,
-      actorRoleSlug: "anonymous",
-      action: "auth.google.account_not_found",
-      entityLabel: normalizedEmail,
-      status: "warning",
-      details: "Authorized email has not been bootstrapped in users table",
+      actorUserId: user.id,
+      actorName: user.name,
+      actorRoleSlug: user.role,
+      action: "auth.google.public_signup",
+      entityId: user.id,
+      entityLabel: user.email,
+      status: "info",
+      details: "Self-registered public Google account defaulted strictly to end_user",
       ipAddress: input.ipAddress,
       userAgent: input.userAgent,
     });
-    return {
-      ok: false,
-      httpStatus: 403,
-      code: "ACCOUNT_NOT_BOOTSTRAPPED",
-      message: "प्रशासक खाता डेटाबेस में सक्रिय नहीं है। कृपया पहले एडमिन बूटस्ट्रैप पूर्ण करें।",
-    };
   }
 
   if (user.lockedUntil && user.lockedUntil.getTime() > now.getTime()) {
@@ -459,7 +489,7 @@ export async function authenticateWithGoogleIdentity(
   }
 
   if (!user.googleSub) {
-    await repo.linkGoogleIdentity(user.id, input.sub, now);
+    await repo.linkGoogleIdentity(user.id, input.sub, now, input.avatarUrl ?? null);
     await repo.writeAuditLog({
       actorUserId: user.id,
       actorName: user.name,

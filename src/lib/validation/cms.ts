@@ -125,6 +125,7 @@ export interface ValidatedNewsCreateInput {
   categorySlug: string;
   subcategory?: string;
   district?: string;
+  location?: string;
   imageUrl: string;
   imageAlt: string;
   imageCaption?: string;
@@ -133,6 +134,7 @@ export interface ValidatedNewsCreateInput {
   author?: string;
   sourceAttribution?: string;
   sourceUrl?: string;
+  supportingNotes?: string;
   seoTitle?: string;
   seoDescription?: string;
   tags: string[];
@@ -232,6 +234,8 @@ export function validateNewsCreatePayload(
       categorySlug,
       subcategory: typeof b.subcategory === "string" ? b.subcategory.trim() || undefined : undefined,
       district: typeof b.district === "string" ? b.district.trim() || undefined : undefined,
+      location:
+        typeof b.location === "string" ? b.location.trim().slice(0, 120) || undefined : undefined,
       imageUrl,
       imageAlt: imageAlt.slice(0, 255),
       imageCaption: typeof b.imageCaption === "string" ? b.imageCaption.trim() || undefined : undefined,
@@ -244,6 +248,10 @@ export function validateNewsCreatePayload(
       sourceAttribution:
         typeof b.sourceAttribution === "string" ? b.sourceAttribution.trim() || undefined : undefined,
       sourceUrl: typeof b.sourceUrl === "string" ? b.sourceUrl.trim() || undefined : undefined,
+      supportingNotes:
+        typeof b.supportingNotes === "string"
+          ? b.supportingNotes.trim().slice(0, 2000) || undefined
+          : undefined,
       seoTitle: typeof b.seoTitle === "string" ? b.seoTitle.trim() || undefined : undefined,
       seoDescription:
         typeof b.seoDescription === "string" ? b.seoDescription.trim() || undefined : undefined,
@@ -330,6 +338,19 @@ export function validateNewsPatchPayload(
   if (typeof b.subheadline === "string") out.subheadline = b.subheadline.trim();
   if (typeof b.subcategory === "string") out.subcategory = b.subcategory.trim();
   if (typeof b.district === "string") out.district = b.district.trim();
+  if (typeof b.location === "string") out.location = b.location.trim().slice(0, 120);
+  if (typeof b.supportingNotes === "string") {
+    out.supportingNotes = b.supportingNotes.trim().slice(0, 2000);
+  }
+  if (b.sourceUrl !== undefined) {
+    if (b.sourceUrl === "" || b.sourceUrl === null) {
+      out.sourceUrl = undefined;
+    } else if (!isValidSafeUrlOrPath(b.sourceUrl)) {
+      details.push({ field: "sourceUrl", issue: "अमान्य स्रोत URL।" });
+    } else {
+      out.sourceUrl = b.sourceUrl.trim();
+    }
+  }
   if (typeof b.imageAlt === "string") out.imageAlt = b.imageAlt.trim().slice(0, 255);
   if (typeof b.imageCaption === "string") out.imageCaption = b.imageCaption.trim();
   if (typeof b.imageAttribution === "string") out.imageAttribution = b.imageAttribution.trim();

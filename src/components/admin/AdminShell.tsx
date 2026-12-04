@@ -19,6 +19,7 @@ interface NavItem {
 
 const ADMIN_NAV_ITEMS: NavItem[] = [
   { label: "डैशबोर्ड (Dashboard)", href: "/admin/dashboard", requiredPermissions: ["dashboard:view"] },
+  { label: "रिपोर्टर डेस्क / संपादकीय समीक्षा", href: "/admin/reporter-desk", requiredPermissions: ["news:review", "news:approve", "news:reject"] },
   { label: "AI न्यूज़रूम (RSS + AI)", href: "/admin/ai-newsroom", requiredPermissions: ["newsroom:view"] },
   { label: "समाचार प्रबंधन (News)", href: "/admin/news", requiredPermissions: ["news:view"] },
   { label: "नया समाचार लिखें", href: "/admin/news/create", requiredPermissions: ["news:create"] },
@@ -38,6 +39,7 @@ function getBreadcrumbs(pathname: string): Array<{ label: string; href?: string 
   const segments = pathname.replace(/^\/admin\/?/, "").split("/").filter(Boolean);
   const labelMap: Record<string, string> = {
     dashboard: "डैशबोर्ड",
+    "reporter-desk": "रिपोर्टर डेस्क",
     "ai-newsroom": "AI न्यूज़रूम",
     news: "समाचार प्रबंधन",
     create: "नया बनाएं",

@@ -9,7 +9,10 @@ import {
   canAccessAdminPath,
   requirePermission,
 } from "../../src/lib/auth/rbac";
-import { evaluateAdminRouteGate } from "../../src/lib/auth/route-guard";
+import {
+  evaluateAdminRouteGate,
+  resolvePostLoginDestination,
+} from "../../src/lib/auth/route-guard";
 import { generateSessionToken } from "../../src/lib/auth/tokens";
 import type { AuthenticatedUserDTO } from "../../src/lib/auth/types";
 import type { AdminRole } from "../../src/types/admin";
@@ -57,15 +60,40 @@ test("all 7 roles enforce exact path-level and permission-level RBAC", () => {
   assert.equal(canAccessAdminPath(subEditor, "/admin/categories"), false);
   assert.equal(canAccessAdminPath(subEditor, "/admin/users"), false);
 
-  // reporter & content_writer cannot access breaking-news or epaper or users
-  for (const role of ["reporter", "content_writer"] as const) {
-    const writer = makeActor(role);
-    assert.equal(canAccessAdminPath(writer, "/admin/news"), true);
-    assert.equal(canAccessAdminPath(writer, "/admin/news/create"), true);
-    assert.equal(canAccessAdminPath(writer, "/admin/media"), true);
-    assert.equal(canAccessAdminPath(writer, "/admin/breaking-news"), false);
-    assert.equal(canAccessAdminPath(writer, "/admin/epaper"), false);
-  }
+  // reporter is scoped strictly to /reporter & /profile (blocked from /admin/* UI); content_writer has limited news access
+  const reporterWriter = makeActor("reporter");
+  assert.equal(canAccessAdminPath(reporterWriter, "/admin/dashboard"), false);
+  assert.equal(canAccessAdminPath(reporterWriter, "/admin/news"), false);
+  assert.equal(canAccessAdminPath(reporterWriter, "/admin/users"), false);
+  assert.equal(canAccessAdminPath(reporterWriter, "/admin/settings"), false);
+  assert.equal(canAccessAdminPath(reporterWriter, "/admin/breaking-news"), false);
+  assert.equal(canAccessAdminPath(reporterWriter, "/admin/epaper"), false);
+  assert.equal(canAccessAdminPath(reporterWriter, "/admin/ai-newsroom"), false);
+
+  const endUser = makeActor("end_user");
+  assert.equal(canAccessAdminPath(endUser, "/admin/dashboard"), false);
+  assert.equal(canAccessAdminPath(endUser, "/admin/news"), false);
+  assert.equal(canAccessAdminPath(endUser, "/admin/users"), false);
+
+  const contentWriter = makeActor("content_writer");
+  assert.equal(canAccessAdminPath(contentWriter, "/admin/news"), true);
+  assert.equal(canAccessAdminPath(contentWriter, "/admin/news/create"), true);
+  assert.equal(canAccessAdminPath(contentWriter, "/admin/media"), true);
+  assert.equal(canAccessAdminPath(contentWriter, "/admin/breaking-news"), false);
+  assert.equal(canAccessAdminPath(contentWriter, "/admin/epaper"), false);
+
+  // Admin Reporter Desk & AI Newsroom route enforcement
+  assert.equal(canAccessAdminPath(editor, "/admin/reporter-desk"), true);
+  assert.equal(canAccessAdminPath(subEditor, "/admin/reporter-desk"), true);
+  assert.equal(canAccessAdminPath(contentWriter, "/admin/reporter-desk"), false);
+
+  // Post-login destinations match DB role hierarchy
+  assert.equal(resolvePostLoginDestination(makeActor("super_admin"), "/"), "/admin/dashboard");
+  assert.equal(resolvePostLoginDestination(makeActor("administrator"), "/"), "/admin/dashboard");
+  assert.equal(resolvePostLoginDestination(reporterWriter, "/"), "/reporter");
+  assert.equal(resolvePostLoginDestination(endUser, "/"), "/profile");
+  assert.equal(resolvePostLoginDestination(endUser, "/admin/dashboard"), "/profile");
+  assert.equal(resolvePostLoginDestination(reporterWriter, "/admin/users"), "/reporter");
 
   // epaper_manager accesses dashboard, epaper, and media only
   const epaperMgr = makeActor("epaper_manager");
@@ -118,7 +146,7 @@ test("ownership, workflow transition, and privilege escalation guards work on se
     assertWorkflowTransitionAccess(editor, "in_review", "rejected", "तथ्यात्मक स्रोत अपूर्ण है"),
   );
 
-  // Privilege escalation: administrator cannot alter super_admin or deactivate self
+  // Privilege escalation: administrator cannot alter super_admin, sibling admin, or external reporter
   assert.throws(
     () => assertCanManageUserAccount(admin, "sa-1", "super_admin", "editor", true),
     AuthorizationError,
@@ -126,6 +154,20 @@ test("ownership, workflow transition, and privilege escalation guards work on se
   assert.throws(
     () => assertCanManageUserAccount(admin, "adm-1", "administrator", "administrator", false),
     AuthorizationError,
+  );
+  assert.throws(
+    () =>
+      assertCanManageUserAccount(admin, "rep-ext", "reporter", "reporter", true, {
+        targetCurrentAssignedAdminId: "other-admin-id",
+        targetNextAssignedAdminId: "other-admin-id",
+      }),
+    AuthorizationError,
+  );
+  assert.doesNotThrow(() =>
+    assertCanManageUserAccount(admin, "rep-sub", "reporter", "end_user", true, {
+      targetCurrentAssignedAdminId: "adm-1",
+      targetNextAssignedAdminId: "adm-1",
+    }),
   );
   assert.doesNotThrow(() =>
     assertCanManageUserAccount(superAdmin, "adm-1", "administrator", "editor", true),
@@ -173,4 +215,10 @@ test("route gate blocks unauthenticated admin routes while keeping public routes
   const validToken = generateSessionToken();
   const allowedEdge = evaluateAdminRouteGate("/admin/dashboard", "", validToken);
   assert.equal(allowedEdge.action, "allow");
+
+  // Unauthenticated /reporter and /profile are also protected
+  const repUnauth = evaluateAdminRouteGate("/reporter", "", undefined);
+  assert.equal(repUnauth.action, "redirect_login");
+  const profileUnauth = evaluateAdminRouteGate("/profile", "", undefined);
+  assert.equal(profileUnauth.action, "redirect_login");
 });

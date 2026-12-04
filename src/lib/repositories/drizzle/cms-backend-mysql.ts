@@ -20,6 +20,7 @@ import {
   articleAuthors,
   articleCategories,
   articleRevisions,
+  articleSources,
   articles,
   articleStatusHistory,
   articleTags,
@@ -35,6 +36,7 @@ import {
   siteSettings,
   subcategories,
   tags,
+  users,
 } from "@/db/schema";
 import { formatHindiRelativeOrDate, stableUuid, toSafeSlug } from "@/db/utils";
 import { INITIAL_SITE_SETTINGS } from "@/data/admin-mock";
@@ -137,8 +139,15 @@ export function createDrizzleCmsBackend(db: AppDatabase): CmsBackend {
     const subIds = Array.from(
       new Set(rows.map((r) => r.primarySubcategoryId).filter((id): id is string => Boolean(id))),
     );
+    const userIds = Array.from(
+      new Set(
+        rows
+          .flatMap((r) => [r.createdBy, r.assignedReviewerId])
+          .filter((id): id is string => Boolean(id)),
+      ),
+    );
 
-    const [catRows, subRows, authorRows, tagJoinRows] = await Promise.all([
+    const [catRows, subRows, authorRows, tagJoinRows, sourceRows, userRows] = await Promise.all([
       db.select().from(categories).where(inArray(categories.id, catIds)),
       subIds.length > 0
         ? db.select().from(subcategories).where(inArray(subcategories.id, subIds))
@@ -149,10 +158,19 @@ export function createDrizzleCmsBackend(db: AppDatabase): CmsBackend {
         .from(articleTags)
         .innerJoin(tags, eq(articleTags.tagId, tags.id))
         .where(inArray(articleTags.articleId, articleIds)),
+      db.select().from(articleSources).where(inArray(articleSources.articleId, articleIds)),
+      userIds.length > 0
+        ? db
+            .select({ id: users.id, name: users.name, email: users.email })
+            .from(users)
+            .where(inArray(users.id, userIds))
+        : Promise.resolve([]),
     ]);
 
     const catById = new Map(catRows.map((c) => [c.id, c]));
     const subById = new Map(subRows.map((s) => [s.id, s]));
+    const sourceByArticleId = new Map(sourceRows.map((s) => [s.articleId, s]));
+    const userById = new Map(userRows.map((u) => [u.id, u]));
     const authorByArticleId = new Map<string, string>();
     for (const a of authorRows) {
       if (!authorByArticleId.has(a.articleId) || a.sortOrder === 0) {
@@ -169,6 +187,9 @@ export function createDrizzleCmsBackend(db: AppDatabase): CmsBackend {
     return rows.map((row): NewsArticle => {
       const cat = catById.get(row.primaryCategoryId);
       const sub = row.primarySubcategoryId ? subById.get(row.primarySubcategoryId) : undefined;
+      const src = sourceByArticleId.get(row.id);
+      const creator = userById.get(row.createdBy);
+      const reviewer = row.assignedReviewerId ? userById.get(row.assignedReviewerId) : undefined;
       const pubDate = row.publishedAt ?? row.createdAt;
       const sourceType: NewsArticle["sourceType"] =
         row.sourceType === "sample" ||
@@ -189,15 +210,23 @@ export function createDrizzleCmsBackend(db: AppDatabase): CmsBackend {
         categoryName: cat?.nameHi ?? "देश",
         subcategory: sub?.nameHi ?? undefined,
         district: row.district ?? undefined,
+        location: row.location ?? undefined,
         imageUrl: row.featuredImageUrl ?? "/images/news/lead-digital-india.svg",
         imageAlt: row.featuredImageAlt ?? row.title,
         imageCaption: row.featuredImageCaption ?? undefined,
         imageAttribution: row.featuredImageAttribution ?? undefined,
         publishedAt: pubDate.toISOString(),
+        createdAt: row.createdAt.toISOString(),
         updatedAt: row.updatedAt.toISOString(),
         publishedTimeLabel: formatHindiRelativeOrDate(pubDate),
-        author: authorByArticleId.get(row.id) ?? "अनमोल संदेश डेस्क",
+        author: authorByArticleId.get(row.id) ?? creator?.name ?? "अनमोल संदेश डेस्क",
+        authorEmail: creator?.email,
         createdBy: row.createdBy,
+        sourceAttribution: src?.attributionText ?? undefined,
+        sourceUrl: src?.sourceUrl ?? undefined,
+        supportingNotes: row.supportingNotes ?? undefined,
+        assignedReviewerId: row.assignedReviewerId ?? undefined,
+        assignedReviewerName: reviewer?.name,
         seoTitle: row.seoTitle ?? undefined,
         seoDescription: row.seoDescription ?? undefined,
         status: row.workflowStatus,
@@ -453,10 +482,12 @@ export function createDrizzleCmsBackend(db: AppDatabase): CmsBackend {
           primaryCategoryId: cat.id,
           primarySubcategoryId: subRow?.id ?? null,
           district: input.district ?? null,
+          location: input.location ?? null,
           featuredImageUrl: input.imageUrl,
           featuredImageAlt: input.imageAlt,
           featuredImageCaption: input.imageCaption ?? null,
           featuredImageAttribution: input.imageAttribution ?? null,
+          supportingNotes: input.supportingNotes ?? null,
           workflowStatus: "draft",
           sourceType: input.sourceType,
           readTimeMinutes: input.readTimeMinutes,
@@ -486,6 +517,17 @@ export function createDrizzleCmsBackend(db: AppDatabase): CmsBackend {
           authorRole: "primary_author",
           sortOrder: 0,
         });
+
+        if (input.sourceUrl || input.sourceAttribution) {
+          await tx.insert(articleSources).values({
+            id: crypto.randomUUID(),
+            articleId,
+            sourceName: input.sourceAttribution || "संवाददाता स्रोत संदर्भ",
+            sourceType: input.sourceType,
+            sourceUrl: input.sourceUrl ?? null,
+            attributionText: input.sourceAttribution ?? null,
+          });
+        }
 
         await tx.insert(articleRevisions).values({
           id: crypto.randomUUID(),
@@ -587,6 +629,11 @@ export function createDrizzleCmsBackend(db: AppDatabase): CmsBackend {
             contentText: nextContent.join("\n\n"),
             primaryCategoryId: nextCategoryId,
             district: patch.district !== undefined ? patch.district : existing.district,
+            location: patch.location !== undefined ? patch.location : existing.location,
+            supportingNotes:
+              patch.supportingNotes !== undefined
+                ? patch.supportingNotes
+                : existing.supportingNotes,
             featuredImageUrl: patch.imageUrl ?? existing.featuredImageUrl,
             featuredImageAlt: patch.imageAlt ?? existing.featuredImageAlt,
             featuredImageCaption:
@@ -624,6 +671,20 @@ export function createDrizzleCmsBackend(db: AppDatabase): CmsBackend {
           changeNote: "Article edited via CMS API",
           editedBy: actor.userId,
         });
+
+        if ("sourceUrl" in patch || "sourceAttribution" in patch) {
+          await tx.delete(articleSources).where(eq(articleSources.articleId, id));
+          if (patch.sourceUrl || patch.sourceAttribution) {
+            await tx.insert(articleSources).values({
+              id: crypto.randomUUID(),
+              articleId: id,
+              sourceName: patch.sourceAttribution || "संवाददाता स्रोत संदर्भ",
+              sourceType: existing.sourceType,
+              sourceUrl: patch.sourceUrl ?? null,
+              attributionText: patch.sourceAttribution ?? null,
+            });
+          }
+        }
 
         await writeAuditTx(tx, {
           actor,
@@ -740,6 +801,67 @@ export function createDrizzleCmsBackend(db: AppDatabase): CmsBackend {
 
       const updated = await this.getNewsByIdOrSlug(id);
       if (!updated) throw new Error("Failed to reload article after status update.");
+      return updated;
+    },
+
+    async assignNewsReviewer(
+      id: string,
+      reviewerId: string | null,
+      note: string | undefined,
+      actor: ActorContext,
+    ): Promise<NewsArticle> {
+      const [existing] = await db
+        .select()
+        .from(articles)
+        .where(and(eq(articles.id, id), isNull(articles.deletedAt)))
+        .limit(1);
+      if (!existing) {
+        throw new ApiDomainError(404, "NOT_FOUND", "समाचार लेख नहीं मिला।");
+      }
+
+      if (reviewerId) {
+        const [revUser] = await db
+          .select({ id: users.id, isActive: users.isActive })
+          .from(users)
+          .where(and(eq(users.id, reviewerId), isNull(users.deletedAt)))
+          .limit(1);
+        if (!revUser || !revUser.isActive) {
+          throw new ApiDomainError(422, "INVALID_REVIEWER", "चयनित संपादक सक्रिय नहीं है।");
+        }
+      }
+
+      await db.transaction(async (tx) => {
+        await tx
+          .update(articles)
+          .set({
+            assignedReviewerId: reviewerId,
+            updatedBy: actor.userId,
+          })
+          .where(eq(articles.id, id));
+
+        if (reviewerId) {
+          await tx.insert(editorialReviews).values({
+            id: crypto.randomUUID(),
+            articleId: id,
+            reviewerId,
+            decision: "assigned",
+            notes: note ?? null,
+          });
+        }
+
+        await writeAuditTx(tx, {
+          actor,
+          action: "news.reviewer_assigned",
+          entityType: "news",
+          entityId: id,
+          entityLabel: existing.title,
+          status: "info",
+          details: reviewerId ? `Assigned reviewer ${reviewerId}` : "Reviewer cleared",
+        });
+      });
+
+      const updated = await this.getNewsByIdOrSlug(id);
+      if (!updated) throw new Error("Failed to reload article after reviewer assignment.");
       return updated;
     },
 

@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { cmsFetchJson } from "@/lib/admin/cms-api";
 import { useAdmin } from "@/lib/admin/admin-context";
 import {
   canTransitionArticleStatus,
@@ -19,6 +20,11 @@ interface ArticleEditorFormProps {
   articleId?: string;
 }
 
+function getDefaultIstDateTimeLocal(): string {
+  const ist = new Date(Date.now() + 330 * 60 * 1000);
+  return ist.toISOString().slice(0, 16);
+}
+
 function makeSlug(text: string): string {
   const ascii = text
     .toLowerCase()
@@ -29,21 +35,100 @@ function makeSlug(text: string): string {
 }
 
 export function ArticleEditorForm({ mode, articleId }: ArticleEditorFormProps) {
+  const { articles, isLoadingCms } = useAdmin();
+
+  const contextExisting = useMemo(
+    () => (articleId ? articles.find((a) => a.id === articleId) : undefined),
+    [articles, articleId],
+  );
+  const [fetchedResult, setFetchedResult] = useState<{
+    id: string;
+    article: NewsArticle | null;
+  } | null>(null);
+
+  const needsDirectFetch = Boolean(
+    mode === "edit" && articleId && !contextExisting,
+  );
+  const resolvedDirectForId =
+    fetchedResult && fetchedResult.id === articleId ? fetchedResult : null;
+
+  useEffect(() => {
+    if (!needsDirectFetch || !articleId) return;
+    let active = true;
+    cmsFetchJson<NewsArticle>(`/api/news/${encodeURIComponent(articleId)}`)
+      .then((item) => {
+        if (!active) return;
+        setFetchedResult({ id: articleId, article: item });
+      })
+      .catch(() => {
+        if (!active) return;
+        setFetchedResult({ id: articleId, article: null });
+      });
+    return () => {
+      active = false;
+    };
+  }, [needsDirectFetch, articleId]);
+
+  const existing = contextExisting ?? resolvedDirectForId?.article ?? undefined;
+
+  if (mode === "edit" && !existing) {
+    const stillFetching = Boolean(
+      articleId && (!resolvedDirectForId || isLoadingCms),
+    );
+    if (stillFetching) {
+      return (
+        <div className="rounded-xl border border-border bg-surface p-8 text-center space-y-2">
+          <p className="font-serif text-lg font-bold text-foreground">
+            संपादक लोड हो रहा है...
+          </p>
+          <p className="text-xs text-muted">
+            अनमोल संदेश एडिटेबल फ़ॉर्मेट में लेख तैयार किया जा रहा है।
+          </p>
+        </div>
+      );
+    }
+
+    return (
+      <div className="rounded-xl border border-border bg-surface p-8 text-center space-y-3">
+        <h1 className="font-serif text-xl font-bold">लेख नहीं मिला</h1>
+        <p className="text-sm text-muted">
+          यह समाचार लेख उपलब्ध नहीं है या इसे हटाया जा चुका है।
+        </p>
+        <Link
+          href="/admin/news"
+          className="inline-flex rounded-lg bg-accent px-4 py-2 text-xs font-bold text-white"
+        >
+          समाचार सूची पर लौटें
+        </Link>
+      </div>
+    );
+  }
+
+  return (
+    <ArticleEditorInner
+      key={existing?.id ?? "create"}
+      mode={mode}
+      existing={existing}
+    />
+  );
+}
+
+function ArticleEditorInner({
+  mode,
+  existing,
+}: {
+  mode: "create" | "edit";
+  existing?: NewsArticle;
+}) {
   const router = useRouter();
   const {
     activeRole,
     activeUser,
-    articles,
     categories,
     mediaItems,
     saveArticle,
     transitionArticleStatus,
   } = useAdmin();
-
-  const existing = useMemo(
-    () => (articleId ? articles.find((a) => a.id === articleId) : undefined),
-    [articles, articleId],
-  );
 
   const defaultCat = categories[0]?.slug ?? "desh";
 
@@ -59,6 +144,10 @@ export function ArticleEditorForm({ mode, articleId }: ArticleEditorFormProps) {
   );
   const [subcategory, setSubcategory] = useState(existing?.subcategory ?? "");
   const [district, setDistrict] = useState(existing?.district ?? "");
+  const [location, setLocation] = useState(existing?.location ?? "");
+  const [supportingNotes, setSupportingNotes] = useState(
+    existing?.supportingNotes ?? "",
+  );
   const [tagsText, setTagsText] = useState(existing?.tags.join(", ") ?? "");
   const [imageUrl, setImageUrl] = useState(
     existing?.imageUrl ?? "/images/news/lead-digital-india.svg",
@@ -81,7 +170,7 @@ export function ArticleEditorForm({ mode, articleId }: ArticleEditorFormProps) {
     existing?.seoDescription ?? "",
   );
   const [publishedAt, setPublishedAt] = useState(
-    existing?.publishedAt.slice(0, 16) ?? "2026-12-03T16:00",
+    existing?.publishedAt.slice(0, 16) ?? getDefaultIstDateTimeLocal(),
   );
   const [status, setStatus] = useState<ArticleWorkflowStatus>(
     existing?.status ?? "draft",
@@ -89,6 +178,8 @@ export function ArticleEditorForm({ mode, articleId }: ArticleEditorFormProps) {
   const [showPreview, setShowPreview] = useState(false);
   const [saveNotice, setSaveNotice] = useState("");
   const [saving, setSaving] = useState(false);
+  const [rewritingAi, setRewritingAi] = useState(false);
+  const [rewriteInstructions, setRewriteInstructions] = useState("");
   const [formError, setFormError] = useState("");
   const [dialogAction, setDialogAction] = useState<{
     targetStatus: ArticleWorkflowStatus;
@@ -98,23 +189,6 @@ export function ArticleEditorForm({ mode, articleId }: ArticleEditorFormProps) {
     destructive?: boolean;
   } | null>(null);
 
-  if (mode === "edit" && !existing) {
-    return (
-      <div className="rounded-xl border border-border bg-surface p-8 text-center space-y-3">
-        <h1 className="font-serif text-xl font-bold">लेख नहीं मिला</h1>
-        <p className="text-sm text-muted">
-          यह ID वर्तमान डेमो सत्र में उपलब्ध नहीं है।
-        </p>
-        <Link
-          href="/admin/news"
-          className="inline-flex rounded-lg bg-accent px-4 py-2 text-xs font-bold text-white"
-        >
-          समाचार सूची पर लौटें
-        </Link>
-      </div>
-    );
-  }
-
   const canCreateOrEdit =
     mode === "create"
       ? hasPermission(activeRole, "news:create")
@@ -123,6 +197,63 @@ export function ArticleEditorForm({ mode, articleId }: ArticleEditorFormProps) {
 
   const activeCategoryObj = categories.find((c) => c.slug === categorySlug);
   const imageMediaOptions = mediaItems.filter((m) => m.mediaType !== "pdf");
+  const canRewriteAi =
+    canCreateOrEdit && hasPermission(activeRole, "newsroom:generate");
+
+  async function handleAiRewriteForPlatform() {
+    setFormError("");
+    setSaveNotice("");
+    setRewritingAi(true);
+    try {
+      const res = await fetch("/api/newsroom/rewrite-draft", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title,
+          summary,
+          content: bodyText,
+          supportingNotes,
+          sourceUrl: sourceUrl || undefined,
+          sourceName: sourceAttribution || "बाहरी समाचार स्रोत",
+          categorySlug,
+          categoryName: activeCategoryObj?.name ?? categorySlug,
+          editorialInstructions: rewriteInstructions.trim() || undefined,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        throw new Error(json.error?.message ?? "AI रीराइट विफल रहा।");
+      }
+      const r = json.data.rewritten;
+      setTitle(r.hindiHeadline);
+      setSubheadline(r.hindiSubheadline);
+      setSummary(r.shortSummary);
+      setBodyText(Array.isArray(r.fullArticleBlocks) ? r.fullArticleBlocks.join("\n\n") : bodyText);
+      setSeoTitle(r.seoTitle);
+      setSeoDescription(r.seoDescription);
+      if (Array.isArray(r.suggestedTags) && r.suggestedTags.length > 0) {
+        setTagsText(r.suggestedTags.join(", "));
+      }
+      if (r.suggestedLocation) {
+        setLocation(r.suggestedLocation);
+      }
+      if (r.imageCaption && !imageCaption) {
+        setImageCaption(r.imageCaption);
+      }
+      if (r.sourceAttribution && !sourceAttribution) {
+        setSourceAttribution(r.sourceAttribution);
+      }
+      setSaveNotice(
+        "अनमोल संदेश शैली में AI रीराइट तैयार हो गया! कृपया समीक्षा करें और ड्राफ्ट सहेजें या प्रकाशित करें।",
+      );
+    } catch (err: unknown) {
+      setFormError(
+        err instanceof Error ? err.message : "AI रीराइट करने में समस्या हुई।",
+      );
+    } finally {
+      setRewritingAi(false);
+    }
+  }
 
   async function persistWithStatus(nextStatus: ArticleWorkflowStatus, feedback?: string) {
     if (!title.trim() || !summary.trim()) {
@@ -161,6 +292,7 @@ export function ArticleEditorForm({ mode, articleId }: ArticleEditorFormProps) {
       categoryName: activeCategoryObj?.name ?? categorySlug,
       subcategory: subcategory.trim() || undefined,
       district: district.trim() || undefined,
+      location: location.trim() || undefined,
       imageUrl: imageUrl.trim() || "/images/news/lead-digital-india.svg",
       imageAlt: imageAlt.trim() || title.trim(),
       imageCaption: imageCaption.trim() || undefined,
@@ -172,13 +304,14 @@ export function ArticleEditorForm({ mode, articleId }: ArticleEditorFormProps) {
       author: resolvedAuthor,
       sourceAttribution: sourceAttribution.trim() || undefined,
       sourceUrl: sourceUrl.trim() || undefined,
+      supportingNotes: supportingNotes.trim() || undefined,
       seoTitle: seoTitle.trim() || title.trim(),
       seoDescription: seoDescription.trim() || summary.trim(),
       status: nextStatus,
       editorialFeedback: feedback ?? existing?.editorialFeedback,
       readTimeMinutes: Math.max(1, Math.ceil((paragraphs.join(" ").length || 200) / 500)),
       isSample: existing?.isSample ?? false,
-      sourceType: "editorial",
+      sourceType: existing?.sourceType ?? "editorial",
       tags: tags.length > 0 ? tags : [activeCategoryObj?.name ?? "समाचार"],
     };
 
@@ -308,6 +441,36 @@ export function ArticleEditorForm({ mode, articleId }: ArticleEditorFormProps) {
         >
           {/* Main Content Fields */}
           <div className="lg:col-span-8 space-y-5 rounded-2xl border border-border bg-surface p-5">
+            {canRewriteAi && (
+              <div className="rounded-xl border border-[#cddefc] bg-[#eef4ff]/60 p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold text-[#0c306a]">
+                      अनमोल संदेश AI रीराइट सहायक
+                    </p>
+                    <p className="text-[11px] text-muted">
+                      मौजूदा सामग्री/स्रोत नोट्स को अनमोल संदेश के संपादकीय मानकों और हिंदी प्रारूप में पुनः लिखें।
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={rewritingAi || saving}
+                    onClick={() => void handleAiRewriteForPlatform()}
+                    className="rounded-lg bg-[#0c306a] px-3.5 py-1.5 text-xs font-bold text-white hover:opacity-95 disabled:opacity-60 cursor-pointer"
+                  >
+                    {rewritingAi ? "AI रीराइट कर रहा है..." : "AI से रीराइट करें"}
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  value={rewriteInstructions}
+                  onChange={(e) => setRewriteInstructions(e.target.value)}
+                  placeholder="वैकल्पिक निर्देश (जैसे: स्थानीय पाठकों के लिए सरल बिंदुओं में लिखें)"
+                  className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground"
+                />
+              </div>
+            )}
+
             <div>
               <label htmlFor="art-title" className="block text-xs font-semibold text-foreground mb-1">
                 हिंदी शीर्षक (Headline) <span className="text-accent">*</span>
@@ -381,6 +544,9 @@ export function ArticleEditorForm({ mode, articleId }: ArticleEditorFormProps) {
                     onChange={(e) => setImageUrl(e.target.value)}
                     className="w-full min-h-[40px] rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground"
                   >
+                    <option value="/images/news/lead-digital-india.svg">
+                      डिफ़ॉल्ट संपादकीय चित्र (Lead Graphic)
+                    </option>
                     {imageMediaOptions.map((m) => (
                       <option key={m.id} value={m.url}>
                         {m.filename} ({m.dimensions})
@@ -705,6 +871,34 @@ export function ArticleEditorForm({ mode, articleId }: ArticleEditorFormProps) {
                   onChange={(e) => setDistrict(e.target.value)}
                   placeholder="जैसे: भोपाल, इंदौर"
                   className="w-full min-h-[40px] rounded-lg border border-border bg-background px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="art-location" className="block text-xs font-semibold mb-1">
+                  स्थान / डेटलाइन (Location)
+                </label>
+                <input
+                  id="art-location"
+                  type="text"
+                  value={location}
+                  onChange={(e) => setLocation(e.target.value)}
+                  placeholder="जैसे: भोपाल, मध्य प्रदेश"
+                  className="w-full min-h-[40px] rounded-lg border border-border bg-background px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="art-supporting-notes" className="block text-xs font-semibold mb-1">
+                  संदर्भ / संपादकीय नोट्स (आंतरिक)
+                </label>
+                <textarea
+                  id="art-supporting-notes"
+                  rows={2}
+                  value={supportingNotes}
+                  onChange={(e) => setSupportingNotes(e.target.value)}
+                  placeholder="स्रोत संदर्भ या तथ्य सत्यापन नोट्स..."
+                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs"
                 />
               </div>
 

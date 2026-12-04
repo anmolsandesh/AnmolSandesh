@@ -128,6 +128,11 @@ export const articles = mysqlTable(
       .notNull()
       .default("editorial"),
     editorialFeedback: text("editorial_feedback"),
+    supportingNotes: text("supporting_notes"),
+    assignedReviewerId: char("assigned_reviewer_id", { length: 36 }).references(
+      () => users.id,
+      { onDelete: "set null" },
+    ),
     readTimeMinutes: tinyint("read_time_minutes", { unsigned: true })
       .notNull()
       .default(3),
@@ -173,6 +178,7 @@ export const articles = mysqlTable(
       t.workflowStatus,
     ),
     index("idx_articles_author").on(t.createdBy, t.workflowStatus),
+    index("idx_articles_reviewer").on(t.assignedReviewerId, t.workflowStatus),
   ],
 );
 

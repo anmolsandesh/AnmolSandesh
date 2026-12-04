@@ -69,6 +69,7 @@ export interface NewsCreateParams {
   categorySlug: string;
   subcategory?: string;
   district?: string;
+  location?: string;
   imageUrl: string;
   imageAlt: string;
   imageCaption?: string;
@@ -76,6 +77,7 @@ export interface NewsCreateParams {
   author: string;
   sourceAttribution?: string;
   sourceUrl?: string;
+  supportingNotes?: string;
   seoTitle?: string;
   seoDescription?: string;
   tags: string[];
@@ -172,6 +174,12 @@ export interface CmsBackend {
     id: string,
     nextStatus: ArticleWorkflowStatus,
     options: { reason?: string; scheduledFor?: string; unpublishToStatus?: "draft" | "approved" },
+    actor: ActorContext,
+  ): Promise<NewsArticle>;
+  assignNewsReviewer?(
+    id: string,
+    reviewerId: string | null,
+    note: string | undefined,
     actor: ActorContext,
   ): Promise<NewsArticle>;
   softDeleteNews(id: string, actor: ActorContext): Promise<void>;

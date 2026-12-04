@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useAdmin } from "@/lib/admin/admin-context";
 import {
+  hasAnyPermission,
   hasPermission,
   ROLE_METADATA,
   WORKFLOW_STATUS_LABELS,
@@ -11,22 +12,72 @@ import { ArticleStatusBadge } from "@/components/admin/StatusBadge";
 import type { ArticleWorkflowStatus } from "@/types/news";
 
 export default function AdminDashboardPage() {
-  const { activeRole, articles, epapers, activityEvents, breakingItems } = useAdmin();
+  const {
+    activeRole,
+    articles,
+    epapers,
+    activityEvents,
+    breakingItems,
+    userSummary,
+    users,
+    isLoadingCms,
+  } = useAdmin();
 
   const publishedCount = articles.filter((a) => a.status === "published").length;
   const draftCount = articles.filter((a) => a.status === "draft").length;
   const pendingCount = articles.filter(
     (a) => a.status === "submitted" || a.status === "in_review",
   ).length;
-  const scheduledCount = articles.filter((a) => a.status === "scheduled").length;
+  const approvedCount = articles.filter((a) => a.status === "approved").length;
+
+  const activeReportersCount =
+    userSummary?.activeReporters ??
+    users.filter((u) => u.status === "active" && u.role === "reporter").length;
+  const activeAdminsCount =
+    userSummary?.activeAdmins ??
+    users.filter(
+      (u) =>
+        u.status === "active" &&
+        (u.role === "administrator" || u.role === "super_admin"),
+    ).length;
 
   const stats = [
-    { label: "कुल समाचार लेख", value: articles.length, sub: "सैंपल CMS डेटा", href: "/admin/news" },
-    { label: "प्रकाशित (Published)", value: publishedCount, sub: "लाइव सूचीबद्ध", href: "/admin/news" },
-    { label: "ड्राफ्ट (Draft)", value: draftCount, sub: "संपादन जारी", href: "/admin/news" },
-    { label: "अनुमोदन प्रतीक्षारत", value: pendingCount, sub: "Submitted / In Review", href: "/admin/news" },
-    { label: "शेड्यूल्ड लेख", value: scheduledCount, sub: "आगामी प्रकाशन", href: "/admin/news" },
-    { label: "ई-पेपर संस्करण", value: epapers.length, sub: "डेमो अंक", href: "/admin/epaper" },
+    {
+      label: "समीक्षा प्रतीक्षारत (Pending Review)",
+      value: pendingCount,
+      sub: "रिपोर्टर डेस्क कतार",
+      href: "/admin/reporter-desk",
+    },
+    {
+      label: "कुल समाचार लेख",
+      value: articles.length,
+      sub: "सक्रिय CMS संग्रह",
+      href: "/admin/news",
+    },
+    {
+      label: "प्रकाशित (Published)",
+      value: publishedCount,
+      sub: "वेबसाइट पर लाइव",
+      href: "/admin/news",
+    },
+    {
+      label: "ड्राफ्ट / अनुमोदित",
+      value: draftCount + approvedCount,
+      sub: `${draftCount} ड्राफ्ट • ${approvedCount} अनुमोदित`,
+      href: "/admin/news",
+    },
+    {
+      label: "सक्रिय Reporters व Admins",
+      value: `${activeReportersCount} / ${activeAdminsCount}`,
+      sub: "Reporters / Admins",
+      href: "/admin/users",
+    },
+    {
+      label: "ई-पेपर संस्करण",
+      value: epapers.length,
+      sub: "डिजिटल ई-पेपर",
+      href: "/admin/epaper",
+    },
   ];
 
   const workflowSummary: Array<{ status: ArticleWorkflowStatus; count: number }> = [
@@ -44,9 +95,26 @@ export default function AdminDashboardPage() {
     count: articles.filter((a) => a.status === s).length,
   }));
 
+  const recentSubmissions = articles
+    .filter(
+      (a) =>
+        a.status === "submitted" ||
+        a.status === "in_review" ||
+        a.status === "revision_requested" ||
+        a.status === "approved" ||
+        a.status === "rejected",
+    )
+    .slice(0, 6);
+
   const latestPublished = articles
     .filter((a) => a.status === "published")
     .slice(0, 5);
+
+  const canAccessDesk = hasAnyPermission(activeRole, [
+    "news:review",
+    "news:approve",
+    "news:reject",
+  ]);
 
   return (
     <div className="space-y-6">
@@ -56,12 +124,23 @@ export default function AdminDashboardPage() {
             संपादकीय डैशबोर्ड (Dashboard)
           </h1>
           <p className="mt-1 text-xs sm:text-sm text-muted">
-            सक्रिय भूमिका: <strong className="text-foreground">{ROLE_METADATA[activeRole].label}</strong> •
-            नीचे प्रदर्शित सभी आँकड़े और गतिविधियाँ Phase 4 डेमो सैंपल डेटा हैं।
+            सक्रिय भूमिका:{" "}
+            <strong className="text-foreground">
+              {ROLE_METADATA[activeRole].label} ({ROLE_METADATA[activeRole].hindiLabel})
+            </strong>{" "}
+            • नीचे प्रदर्शित सभी आँकड़े सर्वर डेटाबेस से लाइव लोड किए गए हैं।
           </p>
         </div>
 
         <div className="flex flex-wrap gap-2">
+          {canAccessDesk && (
+            <Link
+              href="/admin/reporter-desk"
+              className="min-h-[38px] inline-flex items-center rounded-lg bg-[#e30900] px-4 py-2 text-xs font-bold text-white hover:opacity-95"
+            >
+              रिपोर्टर डेस्क समीक्षा ({pendingCount})
+            </Link>
+          )}
           {hasPermission(activeRole, "news:create") && (
             <Link
               href="/admin/news/create"
@@ -82,7 +161,7 @@ export default function AdminDashboardPage() {
       </div>
 
       {/* KPI Summary Grid */}
-      <section aria-label="सैंपल सामग्री आँकड़े" className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3.5">
+      <section aria-label="लाइव CMS आँकड़े" className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3.5">
         {stats.map((st) => (
           <Link
             key={st.label}
@@ -91,14 +170,14 @@ export default function AdminDashboardPage() {
           >
             <p className="text-xs font-medium text-muted">{st.label}</p>
             <p className="mt-2 font-serif text-2xl sm:text-3xl font-bold text-foreground tabular-nums">
-              {st.value}
+              {isLoadingCms ? "…" : st.value}
             </p>
             <p className="mt-1 text-[11px] text-accent">{st.sub}</p>
           </Link>
         ))}
       </section>
 
-      {/* Quick Actions & Editorial Workflow Summary */}
+      {/* Editorial Workflow Summary & Quick Actions */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <section className="lg:col-span-7 rounded-2xl border border-border bg-surface p-5 space-y-4">
           <div className="flex items-center justify-between border-b border-border pb-2.5">
@@ -132,9 +211,30 @@ export default function AdminDashboardPage() {
             त्वरित कार्य (Quick Actions)
           </h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs font-semibold">
+            {canAccessDesk && (
+              <Link
+                href="/admin/reporter-desk"
+                className="rounded-lg border border-accent/40 bg-accent-muted/40 px-3.5 py-2.5 text-accent hover:border-accent"
+              >
+                📥 रिपोर्टर डेस्क समीक्षा ({pendingCount})
+              </Link>
+            )}
+            {hasPermission(activeRole, "users:manage") && (
+              <Link
+                href="/admin/users"
+                className="rounded-lg border border-border bg-background px-3.5 py-2.5 hover:border-accent hover:text-accent"
+              >
+                👥 उपयोगकर्ता व पदानुक्रम ({userSummary?.totalUsers ?? users.length})
+              </Link>
+            )}
             {hasPermission(activeRole, "news:create") && (
               <Link href="/admin/news/create" className="rounded-lg border border-border bg-background px-3.5 py-2.5 hover:border-accent hover:text-accent">
                 ✍ नया लेख तैयार करें
+              </Link>
+            )}
+            {hasPermission(activeRole, "newsroom:view") && (
+              <Link href="/admin/ai-newsroom" className="rounded-lg border border-border bg-background px-3.5 py-2.5 hover:border-accent hover:text-accent">
+                🤖 AI न्यूज़रूम (RSS + AI)
               </Link>
             )}
             {hasPermission(activeRole, "breaking:manage") && (
@@ -147,60 +247,88 @@ export default function AdminDashboardPage() {
                 📰 ई-पेपर प्रबंधन
               </Link>
             )}
-            {hasPermission(activeRole, "media:view") && (
-              <Link href="/admin/media" className="rounded-lg border border-border bg-background px-3.5 py-2.5 hover:border-accent hover:text-accent">
-                🖼 मीडिया लाइब्रेरी
-              </Link>
-            )}
-            {hasPermission(activeRole, "categories:manage") && (
-              <Link href="/admin/categories" className="rounded-lg border border-border bg-background px-3.5 py-2.5 hover:border-accent hover:text-accent">
-                🗂 श्रेणियाँ प्रबंधित करें
-              </Link>
-            )}
-            {hasPermission(activeRole, "users:manage") && (
-              <Link href="/admin/users" className="rounded-lg border border-border bg-background px-3.5 py-2.5 hover:border-accent hover:text-accent">
-                👥 भूमिकाएं व उपयोगकर्ता
-              </Link>
-            )}
           </div>
         </section>
       </div>
 
-      {/* Latest Published News & Recent Editorial Activity */}
+      {/* Reporter Submissions Queue + Latest Published + Live Audit Activity */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <section className="lg:col-span-7 rounded-2xl border border-border bg-surface p-5 space-y-3">
+        <section className="lg:col-span-4 rounded-2xl border border-border bg-surface p-5 space-y-3">
           <div className="flex items-center justify-between border-b border-border pb-2.5">
             <h2 className="font-serif text-lg font-bold text-foreground">
-              नवीनतम प्रकाशित समाचार (सैंपल)
+              हालिया रिपोर्टर सबमिशन
+            </h2>
+            {canAccessDesk && (
+              <Link href="/admin/reporter-desk" className="text-xs font-semibold text-accent hover:underline">
+                समीक्षा कतार →
+              </Link>
+            )}
+          </div>
+          {recentSubmissions.length === 0 ? (
+            <p className="py-4 text-xs text-muted">
+              अभी समीक्षा हेतु कोई रिपोर्टर सबमिशन प्रतीक्षारत नहीं है।
+            </p>
+          ) : (
+            <ul className="divide-y divide-border">
+              {recentSubmissions.map((art) => (
+                <li key={art.id} className="py-2.5 flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <Link
+                      href="/admin/reporter-desk"
+                      className="font-semibold text-xs text-foreground hover:text-accent line-clamp-1"
+                    >
+                      {art.title}
+                    </Link>
+                    <p className="text-[11px] text-muted mt-0.5 truncate">
+                      {art.author} • {art.categoryName}
+                    </p>
+                  </div>
+                  <ArticleStatusBadge status={art.status ?? "submitted"} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section className="lg:col-span-4 rounded-2xl border border-border bg-surface p-5 space-y-3">
+          <div className="flex items-center justify-between border-b border-border pb-2.5">
+            <h2 className="font-serif text-lg font-bold text-foreground">
+              नवीनतम प्रकाशित समाचार
             </h2>
             <Link href="/admin/news" className="text-xs font-semibold text-accent hover:underline">
               प्रबंधन खोलें →
             </Link>
           </div>
-          <ul className="divide-y divide-border">
-            {latestPublished.map((art) => (
-              <li key={art.id} className="py-3 flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <Link
-                    href={`/admin/news/${art.id}/edit`}
-                    className="font-semibold text-sm text-foreground hover:text-accent line-clamp-1"
-                  >
-                    {art.title}
-                  </Link>
-                  <p className="text-xs text-muted mt-0.5">
-                    {art.categoryName} • {art.author} • {art.publishedTimeLabel}
-                  </p>
-                </div>
-                <ArticleStatusBadge status={art.status} />
-              </li>
-            ))}
-          </ul>
+          {latestPublished.length === 0 ? (
+            <p className="py-4 text-xs text-muted">
+              अभी कोई लाइव प्रकाशित समाचार नहीं है। नया लेख बनाएं या अनुमोदित रिपोर्ट प्रकाशित करें।
+            </p>
+          ) : (
+            <ul className="divide-y divide-border">
+              {latestPublished.map((art) => (
+                <li key={art.id} className="py-2.5 flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <Link
+                      href={`/admin/news/${art.id}/edit`}
+                      className="font-semibold text-xs text-foreground hover:text-accent line-clamp-1"
+                    >
+                      {art.title}
+                    </Link>
+                    <p className="text-[11px] text-muted mt-0.5 truncate">
+                      {art.categoryName} • {art.author} • {art.publishedTimeLabel}
+                    </p>
+                  </div>
+                  <ArticleStatusBadge status={art.status} />
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
 
-        <section className="lg:col-span-5 rounded-2xl border border-border bg-surface p-5 space-y-3">
+        <section className="lg:col-span-4 rounded-2xl border border-border bg-surface p-5 space-y-3">
           <div className="flex items-center justify-between border-b border-border pb-2.5">
             <h2 className="font-serif text-lg font-bold text-foreground">
-              हालिया गतिविधि (Demo Activity)
+              हालिया गतिविधि (Audit Log)
             </h2>
             {hasPermission(activeRole, "activity:view") && (
               <Link href="/admin/activity" className="text-xs font-semibold text-accent hover:underline">
@@ -208,16 +336,22 @@ export default function AdminDashboardPage() {
               </Link>
             )}
           </div>
-          <ul className="divide-y divide-border">
-            {activityEvents.slice(0, 5).map((ev) => (
-              <li key={ev.id} className="py-2.5 space-y-0.5">
-                <p className="text-xs font-semibold text-foreground">{ev.action}</p>
-                <p className="text-[11px] text-muted">
-                  {ev.userName} • {ev.module} • {ev.timestampLabel}
-                </p>
-              </li>
-            ))}
-          </ul>
+          {activityEvents.length === 0 ? (
+            <p className="py-4 text-xs text-muted">
+              अभी तक कोई गतिविधि लॉग दर्ज नहीं हुआ है।
+            </p>
+          ) : (
+            <ul className="divide-y divide-border">
+              {activityEvents.slice(0, 6).map((ev) => (
+                <li key={ev.id} className="py-2.5 space-y-0.5">
+                  <p className="text-xs font-semibold text-foreground">{ev.action}</p>
+                  <p className="text-[11px] text-muted">
+                    {ev.userName} • {ev.module} • {ev.timestampLabel}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
       </div>
     </div>

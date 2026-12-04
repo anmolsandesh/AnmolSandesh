@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
 import { OAUTH_TX_TTL_MS } from "./constants";
-import { sanitizeAdminNextPath } from "./route-guard";
+import { sanitizeAdminNextPath, sanitizeAppNextPath } from "./route-guard";
 
 const GOOGLE_AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
@@ -41,11 +41,14 @@ export interface GoogleOAuthConfig {
   stateSigningKey: Buffer;
 }
 
+export type OAuthEntryMode = "public" | "admin";
+
 export interface OAuthTransactionPayload {
   state: string;
   nonce: string;
   codeVerifier: string;
   nextPath: string;
+  entryMode?: OAuthEntryMode;
   iat: number;
   exp: number;
 }
@@ -55,6 +58,7 @@ export interface VerifiedGoogleClaims {
   email: string;
   emailVerified: boolean;
   name?: string;
+  picture?: string;
 }
 
 function deriveStateSigningKey(secretMaterial: string): Buffer {
@@ -119,15 +123,22 @@ export function createOAuthTransaction(
   config: GoogleOAuthConfig,
   requestedNext?: string | null,
   nowMs = Date.now(),
+  entryMode: OAuthEntryMode = "admin",
 ): {
   tx: OAuthTransactionPayload;
   signedCookieValue: string;
 } {
+  const safeNext =
+    entryMode === "public"
+      ? sanitizeAppNextPath(requestedNext, "/")
+      : sanitizeAdminNextPath(requestedNext);
+
   const tx: OAuthTransactionPayload = {
     state: crypto.randomBytes(32).toString("base64url"),
     nonce: crypto.randomBytes(32).toString("base64url"),
     codeVerifier: crypto.randomBytes(32).toString("base64url"),
-    nextPath: sanitizeAdminNextPath(requestedNext),
+    nextPath: safeNext,
+    entryMode,
     iat: nowMs,
     exp: nowMs + OAUTH_TX_TTL_MS,
   };
@@ -188,11 +199,16 @@ export function verifyOAuthTransactionCookie(
       return null;
     }
 
+    const mode: OAuthEntryMode = parsed.entryMode === "public" ? "public" : "admin";
     return {
       state: parsed.state,
       nonce: parsed.nonce,
       codeVerifier: parsed.codeVerifier,
-      nextPath: sanitizeAdminNextPath(parsed.nextPath),
+      nextPath:
+        mode === "public"
+          ? sanitizeAppNextPath(parsed.nextPath, "/")
+          : sanitizeAdminNextPath(parsed.nextPath),
+      entryMode: mode,
       iat: typeof parsed.iat === "number" ? parsed.iat : nowMs,
       exp: parsed.exp,
     };
@@ -287,6 +303,11 @@ export async function verifyGoogleIdToken(
     const email = typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "";
     const emailVerified = payload.email_verified === true;
     const name = typeof payload.name === "string" ? payload.name.trim() : undefined;
+    const rawPicture = typeof payload.picture === "string" ? payload.picture.trim() : "";
+    const picture =
+      rawPicture && rawPicture.startsWith("https://") && rawPicture.length <= 500
+        ? rawPicture
+        : undefined;
 
     if (!sub || !email) {
       throw new GoogleOAuthTokenError("Google ID token missing sub or email claim.");
@@ -297,6 +318,7 @@ export async function verifyGoogleIdToken(
       email,
       emailVerified,
       name,
+      picture,
     };
   } catch (error: unknown) {
     if (error instanceof GoogleOAuthTokenError) {

@@ -204,17 +204,20 @@ export function createInMemoryCmsBackend(seedWithMockData = true): CmsBackend {
         categoryName: cat.name,
         subcategory: input.subcategory,
         district: input.district,
+        location: input.location,
         imageUrl: input.imageUrl,
         imageAlt: input.imageAlt,
         imageCaption: input.imageCaption,
         imageAttribution: input.imageAttribution,
         publishedAt: nowIso,
+        createdAt: nowIso,
         updatedAt: nowIso,
         publishedTimeLabel: "अभी-अभी",
         author: input.author || actor.name,
         createdBy: actor.userId,
         sourceAttribution: input.sourceAttribution,
         sourceUrl: input.sourceUrl,
+        supportingNotes: input.supportingNotes,
         seoTitle: input.seoTitle ?? input.title,
         seoDescription: input.seoDescription ?? input.summary,
         status: "draft",
@@ -301,6 +304,30 @@ export function createInMemoryCmsBackend(seedWithMockData = true): CmsBackend {
             ? "warning"
             : "success",
         details: options.reason,
+      });
+      return updated;
+    },
+
+    async assignNewsReviewer(id, reviewerId, note, actor) {
+      const idx = articlesStore.findIndex((a) => a.id === id);
+      if (idx < 0) throw new ApiDomainError(404, "NOT_FOUND", "समाचार लेख नहीं मिला।");
+      const current = articlesStore[idx];
+      const updated: NewsArticle = {
+        ...current,
+        assignedReviewerId: reviewerId ?? undefined,
+        assignedReviewerName: reviewerId ? `Editor (${reviewerId})` : undefined,
+        editorialFeedback: note ?? current.editorialFeedback,
+        updatedAt: new Date().toISOString(),
+      };
+      articlesStore[idx] = updated;
+      recordAuditSync({
+        actor,
+        action: "news.reviewer_assigned",
+        entityType: "news",
+        entityId: id,
+        entityLabel: updated.title,
+        status: "info",
+        details: reviewerId ? `Assigned reviewer ${reviewerId}` : "Reviewer cleared",
       });
       return updated;
     },

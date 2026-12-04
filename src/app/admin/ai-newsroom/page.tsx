@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { AdminShell } from "@/components/admin/AdminShell";
+import { useRouter } from "next/navigation";
 import { useAdmin } from "@/lib/admin/admin-context";
 import { hasPermission } from "@/lib/admin/permissions";
 import type {
@@ -16,6 +16,7 @@ import type {
   NewsroomDashboardMetrics,
   RssFetchRunDTO,
   RssSourceDTO,
+  WebConvertedArticlePreview,
 } from "@/types/newsroom";
 
 type NewsroomTab =
@@ -35,7 +36,8 @@ interface CategoryOption {
 }
 
 export default function AiNewsroomPage() {
-  const { activeRole: currentRole } = useAdmin();
+  const router = useRouter();
+  const { activeRole: currentRole, refreshCmsData } = useAdmin();
   const canManageSources = hasPermission(currentRole, "newsroom:sources");
   const canFetch = hasPermission(currentRole, "newsroom:fetch");
   const canGenerate = hasPermission(currentRole, "newsroom:generate");
@@ -58,19 +60,30 @@ export default function AiNewsroomPage() {
   const [categories, setCategories] = useState<CategoryOption[]>([]);
   const [aiConfig, setAiConfig] = useState<AiProviderConfigDTO | null>(null);
 
-  // Discovery form
+  // Discovery & Web-to-RSS converter form
   const [discoverUrl, setDiscoverUrl] = useState("");
   const [discovered, setDiscovered] = useState<DiscoveredFeedCandidate[]>([]);
+  const [convertedPreview, setConvertedPreview] = useState<{
+    websiteUrl: string;
+    channelTitle: string;
+    converterFeedUrl: string;
+    rssXml: string | null;
+    items: WebConvertedArticlePreview[];
+  } | null>(null);
+  const [copiedXml, setCopiedXml] = useState(false);
   const [confirmName, setConfirmName] = useState("");
   const [confirmInterval, setConfirmInterval] = useState(60);
+  const [confirmCategorySlug, setConfirmCategorySlug] = useState("desh");
 
-  // Manual add source form
+  // Manual / Web-link add source form
   const [newSrcName, setNewSrcName] = useState("");
   const [newSrcWebsite, setNewSrcWebsite] = useState("");
   const [newSrcFeed, setNewSrcFeed] = useState("");
+  const [newSrcCategorySlug, setNewSrcCategorySlug] = useState("desh");
   const [newSrcRegion, setNewSrcRegion] = useState("मध्य प्रदेश / भारत");
 
-  // AI generation selection
+  // Imported articles filter & AI generation selection
+  const [sourceFilter, setSourceFilter] = useState<string>("all");
   const [selectedCatByArticle, setSelectedCatByArticle] = useState<Record<string, string>>({});
   const [expandedArticleId, setExpandedArticleId] = useState<string | null>(null);
 
@@ -199,7 +212,7 @@ export default function AiNewsroomPage() {
   const tabs: Array<{ id: NewsroomTab; label: string; show: boolean }> = [
     { id: "overview", label: "डैशबोर्ड", show: true },
     { id: "sources", label: `RSS स्रोत (${sources.length})`, show: true },
-    { id: "discovery", label: "फ़ीड खोज (Discovery)", show: canManageSources },
+    { id: "discovery", label: "वेब लिंक → RSS कनवर्टर", show: canManageSources },
     { id: "articles", label: `आयातित लेख (${articles.length})`, show: true },
     {
       id: "duplicates",
@@ -226,7 +239,6 @@ export default function AiNewsroomPage() {
     : [];
 
   return (
-    <AdminShell>
       <div className="space-y-6">
         {/* Header Bar */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-border bg-surface p-4 sm:p-5 shadow-2xs">
@@ -385,29 +397,46 @@ export default function AiNewsroomPage() {
                 onSubmit={(e) => {
                   e.preventDefault();
                   runAction("create-src", async () => {
-                    await apiJson("/api/newsroom/sources", "POST", {
+                    const data = await apiJson("/api/newsroom/sources", "POST", {
                       name: newSrcName,
                       websiteUrl: newSrcWebsite,
-                      feedUrl: newSrcFeed,
+                      feedUrl: newSrcFeed || undefined,
+                      categorySlugs: [newSrcCategorySlug || "desh"],
                       geographicCoverage: newSrcRegion,
+                      autoFetch: true,
                     });
                     setNewSrcName("");
                     setNewSrcWebsite("");
                     setNewSrcFeed("");
-                    setNotice({ type: "success", text: "नया RSS स्रोत सफलतापूर्वक सहेजा गया।" });
+                    if (data.source?.id) {
+                      setSourceFilter(data.source.id);
+                      setTab("articles");
+                    }
+                    setNotice({
+                      type: data.fetchError ? "error" : "success",
+                      text: data.fetchError
+                        ? `स्रोत सहेजा गया, लेकिन प्रारंभिक फेच में त्रुटि रही: ${data.fetchError}`
+                        : data.initialRun
+                          ? `RSS स्रोत सहेजा गया और ${data.initialRun.itemsDiscovered} श्रेणी समाचार (${data.initialRun.itemsNew} नए) सूची में आ गए!`
+                          : "नया RSS स्रोत सफलतापूर्वक सहेजा गया।",
+                    });
                   });
                 }}
                 className="rounded-2xl border border-border bg-surface p-4 sm:p-5 space-y-3"
               >
-                <h2 className="font-serif text-lg font-bold text-foreground">
-                  नया RSS स्रोत जोड़ें (या फ़ीड खोज टैब का उपयोग करें)
-                </h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div>
+                  <h2 className="font-serif text-lg font-bold text-foreground">
+                    नया RSS स्रोत या चैनल कैटेगरी वेब लिंक जोड़ें
+                  </h2>
+                  <p className="text-xs text-muted mt-0.5">
+                    किसी समाचार चैनल की कैटेगरी का वेब लिंक डालें — यदि RSS फ़ीड URL खाली छोड़ेंगे तो हमारा कनवर्टर स्वतः उस कैटेगरी लिंक को RSS फ़ीड में बदलकर खबरें ले आएगा।
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
                   <input
-                    required
                     value={newSrcName}
                     onChange={(e) => setNewSrcName(e.target.value)}
-                    placeholder="स्रोत का नाम (जैसे: PIB India)"
+                    placeholder="स्रोत नाम (जैसे: नईदुनिया म.प्र.)"
                     className="rounded-lg border border-border bg-background px-3 py-2 text-sm"
                   />
                   <input
@@ -415,17 +444,28 @@ export default function AiNewsroomPage() {
                     type="url"
                     value={newSrcWebsite}
                     onChange={(e) => setNewSrcWebsite(e.target.value)}
-                    placeholder="वेबसाइट URL (https://...)"
+                    placeholder="कैटेगरी वेब लिंक (https://...)"
                     className="rounded-lg border border-border bg-background px-3 py-2 text-sm"
                   />
                   <input
-                    required
                     type="url"
                     value={newSrcFeed}
                     onChange={(e) => setNewSrcFeed(e.target.value)}
-                    placeholder="RSS फ़ीड URL (https://.../rss)"
+                    placeholder="RSS URL (वैकल्पिक — खाली छोड़ें)"
                     className="rounded-lg border border-border bg-background px-3 py-2 text-sm"
                   />
+                  <select
+                    aria-label="अनमोल संदेश लक्ष्य श्रेणी"
+                    value={newSrcCategorySlug}
+                    onChange={(e) => setNewSrcCategorySlug(e.target.value)}
+                    className="rounded-lg border border-border bg-background px-3 py-2 text-sm"
+                  >
+                    {categories.map((c) => (
+                      <option key={c.slug} value={c.slug}>
+                        श्रेणी: {c.nameHi}
+                      </option>
+                    ))}
+                  </select>
                   <input
                     value={newSrcRegion}
                     onChange={(e) => setNewSrcRegion(e.target.value)}
@@ -433,13 +473,50 @@ export default function AiNewsroomPage() {
                     className="rounded-lg border border-border bg-background px-3 py-2 text-sm"
                   />
                 </div>
-                <button
-                  type="submit"
-                  disabled={busyAction === "create-src"}
-                  className="rounded-lg bg-[#0c306a] px-4 py-2 text-xs sm:text-sm font-bold text-white cursor-pointer"
-                >
-                  स्रोत सहेजें
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="submit"
+                    disabled={busyAction === "create-src"}
+                    className="rounded-lg bg-[#0c306a] px-4 py-2 text-xs sm:text-sm font-bold text-white cursor-pointer disabled:opacity-60"
+                  >
+                    {busyAction === "create-src"
+                      ? "RSS कनवर्ट व फेच हो रहा है..."
+                      : "RSS में बदलें, सहेजें व खबरें लाएँ"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!newSrcWebsite.trim() || busyAction === "preview-convert"}
+                    onClick={() =>
+                      runAction("preview-convert", async () => {
+                        const data = await apiJson("/api/newsroom/convert-rss", "POST", {
+                          websiteUrl: newSrcWebsite.trim(),
+                          sourceName: newSrcName.trim() || undefined,
+                        });
+                        setDiscoverUrl(data.websiteUrl ?? newSrcWebsite.trim());
+                        setConfirmName(newSrcName.trim() || data.channelTitle || "");
+                        setConfirmCategorySlug(newSrcCategorySlug);
+                        setConvertedPreview({
+                          websiteUrl: data.websiteUrl,
+                          channelTitle: data.channelTitle,
+                          converterFeedUrl: data.converterFeedUrl,
+                          rssXml: data.rssXml,
+                          items: data.items ?? [],
+                        });
+                        setDiscovered(data.candidates ?? []);
+                        setTab("discovery");
+                        setNotice({
+                          type: "success",
+                          text: `वेब लिंक से ${data.items?.length ?? 0} खबरें और वैध RSS 2.0 फ़ीड तैयार हो गई।`,
+                        });
+                      })
+                    }
+                    className="rounded-lg border border-[#0c306a] px-4 py-2 text-xs sm:text-sm font-semibold text-[#0c306a] hover:bg-[#eef4ff] cursor-pointer disabled:opacity-50"
+                  >
+                    {busyAction === "preview-convert"
+                      ? "कनवर्ट हो रहा है..."
+                      : "RSS XML व खबरें प्रीव्यू देखें"}
+                  </button>
+                </div>
               </form>
             )}
 
@@ -466,6 +543,11 @@ export default function AiNewsroomPage() {
                         >
                           {src.isActive ? "सक्रिय" : "निष्क्रिय"}
                         </span>
+                        {src.feedUrl.includes("#anmol-web-rss") && (
+                          <span className="rounded-full bg-[#eef4ff] px-2 py-0.5 text-[11px] font-bold text-[#0c306a]">
+                            वेब→RSS कनवर्टर
+                          </span>
+                        )}
                         <span className="text-xs text-muted">
                           अंतराल: {src.fetchIntervalMinutes} मिनट • कुल लेख: {src.totalFetched}
                         </span>
@@ -477,6 +559,24 @@ export default function AiNewsroomPage() {
                     </div>
 
                     <div className="flex flex-wrap gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSourceFilter(src.id);
+                          setTab("articles");
+                        }}
+                        className="rounded-lg border border-[#0c306a] px-3 py-1.5 text-xs font-semibold text-[#0c306a] hover:bg-[#eef4ff] cursor-pointer"
+                      >
+                        खबरें देखें →
+                      </button>
+                      <a
+                        href={`/api/newsroom/sources/${src.id}/feed.xml`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="rounded-lg border border-border px-3 py-1.5 text-xs font-semibold hover:bg-[#eef4ff]"
+                      >
+                        RSS XML ↗
+                      </a>
                       {canFetch && (
                         <button
                           type="button"
@@ -536,61 +636,223 @@ export default function AiNewsroomPage() {
           </div>
         )}
 
-        {/* TAB 3: FEED DISCOVERY */}
+        {/* TAB 3: WEB LINK -> RSS CONVERTER & DISCOVERY */}
         {tab === "discovery" && canManageSources && (
-          <div className="rounded-2xl border border-border bg-surface p-4 sm:p-6 space-y-4">
-            <h2 className="font-serif text-lg font-bold text-foreground">
-              वेबसाइट URL से RSS / Atom फ़ीड खोजें
-            </h2>
-            <p className="text-xs sm:text-sm text-muted">
-              किसी समाचार वेबसाइट का URL दर्ज करें। बैकएंड SSRF सुरक्षा के साथ HTML मेटा और सामान्य फ़ीड पथों की जाँच करेगा; आपकी पुष्टि के बिना कोई फ़ीड सक्रिय नहीं होगी।
-            </p>
+          <div className="rounded-2xl border border-border bg-surface p-4 sm:p-6 space-y-5">
+            <div>
+              <h2 className="font-serif text-lg font-bold text-foreground">
+                वेब लिंक से RSS फ़ीड कनवर्टर (Web Link → RSS 2.0 Converter)
+              </h2>
+              <p className="text-xs sm:text-sm text-muted mt-1">
+                किसी भी न्यूज़ चैनल की कैटेगरी का वेब लिंक दर्ज करें (जैसे: <code>https://www.naidunia.com/madhya-pradesh</code>)। सिस्टम उसे वैध RSS 2.0 फ़ीड में बदल देगा और उस कैटेगरी की ताज़ा खबरें निकालकर सूची में दिखाएगा।
+              </p>
+            </div>
+
             <form
               onSubmit={(e) => {
                 e.preventDefault();
+                setCopiedXml(false);
                 runAction("discover", async () => {
-                  const data = await apiJson("/api/newsroom/sources/discover", "POST", {
+                  const data = await apiJson("/api/newsroom/convert-rss", "POST", {
                     websiteUrl: discoverUrl,
+                    sourceName: confirmName.trim() || undefined,
+                  });
+                  setConvertedPreview({
+                    websiteUrl: data.websiteUrl,
+                    channelTitle: data.channelTitle,
+                    converterFeedUrl: data.converterFeedUrl,
+                    rssXml: data.rssXml,
+                    items: data.items ?? [],
                   });
                   setDiscovered(data.candidates ?? []);
-                  if ((data.candidates ?? []).length === 0) {
-                    setNotice({ type: "error", text: "इस वेबसाइट पर कोई वैध RSS/Atom फ़ीड नहीं मिली।" });
+                  if (!confirmName.trim() && data.channelTitle) {
+                    setConfirmName(data.channelTitle);
+                  }
+                  if ((data.candidates ?? []).length === 0 && (data.items ?? []).length === 0) {
+                    setNotice({
+                      type: "error",
+                      text: "इस लिंक से कोई वैध RSS फ़ीड या समाचार सूची नहीं मिली।",
+                    });
+                  } else {
+                    setNotice({
+                      type: "success",
+                      text: `कनवर्टर तैयार है: ${data.items?.length ?? 0} श्रेणी समाचार मिले।`,
+                    });
                   }
                 });
               }}
-              className="flex flex-col sm:flex-row gap-3"
+              className="grid grid-cols-1 sm:grid-cols-12 gap-3"
             >
               <input
                 required
                 type="url"
                 value={discoverUrl}
                 onChange={(e) => setDiscoverUrl(e.target.value)}
-                placeholder="https://example.com"
-                className="flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm"
+                placeholder="https://www.naidunia.com/madhya-pradesh"
+                className="sm:col-span-6 rounded-lg border border-border bg-background px-3 py-2 text-sm"
+              />
+              <input
+                value={confirmName}
+                onChange={(e) => setConfirmName(e.target.value)}
+                placeholder="स्रोत नाम (वैकल्पिक)"
+                className="sm:col-span-3 rounded-lg border border-border bg-background px-3 py-2 text-sm"
               />
               <button
                 type="submit"
                 disabled={busyAction === "discover"}
-                className="rounded-lg bg-[#0c306a] px-5 py-2 text-xs sm:text-sm font-bold text-white cursor-pointer"
+                className="sm:col-span-3 rounded-lg bg-[#0c306a] px-5 py-2 text-xs sm:text-sm font-bold text-white cursor-pointer disabled:opacity-60"
               >
-                {busyAction === "discover" ? "खोज रहा है..." : "फ़ीड खोजें"}
+                {busyAction === "discover" ? "RSS बन रहा है..." : "RSS फ़ीड में बदलें"}
               </button>
             </form>
 
+            {convertedPreview && (
+              <div className="rounded-xl border border-[#cddefc] bg-[#eef4ff]/60 p-4 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-bold text-sm text-[#0c306a]">
+                      {convertedPreview.channelTitle} ({convertedPreview.items.length} खबरें)
+                    </p>
+                    <p className="text-xs text-muted break-all">
+                      RSS स्रोत लिंक: {convertedPreview.converterFeedUrl}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <a
+                      href={`/api/newsroom/convert-rss?url=${encodeURIComponent(convertedPreview.websiteUrl)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="rounded-lg border border-[#0c306a] bg-white px-3 py-1.5 text-xs font-semibold text-[#0c306a]"
+                    >
+                      लाइव RSS XML खोलें ↗
+                    </a>
+                    {convertedPreview.rssXml && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(convertedPreview.rssXml ?? "");
+                          setCopiedXml(true);
+                        }}
+                        className="rounded-lg border border-border bg-white px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                      >
+                        {copiedXml ? "XML कॉपी हुआ ✓" : "RSS XML कॉपी करें"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={busyAction === "save-conv-src"}
+                      onClick={() =>
+                        runAction("save-conv-src", async () => {
+                          const data = await apiJson("/api/newsroom/sources", "POST", {
+                            name: confirmName.trim() || convertedPreview.channelTitle,
+                            websiteUrl: convertedPreview.websiteUrl,
+                            feedUrl: convertedPreview.converterFeedUrl,
+                            categorySlugs: [confirmCategorySlug || "desh"],
+                            fetchIntervalMinutes: confirmInterval,
+                            autoFetch: true,
+                          });
+                          if (data.source?.id) {
+                            setSourceFilter(data.source.id);
+                          }
+                          setTab("articles");
+                          setNotice({
+                            type: "success",
+                            text: data.initialRun
+                              ? `RSS स्रोत जोड़ा गया और ${data.initialRun.itemsDiscovered} खबरें सूची में लोड हो गईं!`
+                              : "कनवर्ट की गई RSS फ़ीड स्रोत के रूप में सहेजी गई।",
+                          });
+                        })
+                      }
+                      className="rounded-lg bg-[#e30900] px-4 py-1.5 text-xs font-bold text-white cursor-pointer"
+                    >
+                      पुष्टि करें, स्रोत जोड़ें व खबरें सूची में लाएँ →
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <select
+                    aria-label="अनमोल संदेश श्रेणी चुनें"
+                    value={confirmCategorySlug}
+                    onChange={(e) => setConfirmCategorySlug(e.target.value)}
+                    className="rounded-lg border border-border bg-white px-3 py-2 text-xs font-semibold"
+                  >
+                    {categories.map((c) => (
+                      <option key={c.slug} value={c.slug}>
+                        अनमोल संदेश लक्ष्य श्रेणी: {c.nameHi}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    min={5}
+                    max={1440}
+                    value={confirmInterval}
+                    onChange={(e) => setConfirmInterval(Number(e.target.value) || 60)}
+                    placeholder="ऑटो फेच अंतराल (मिनट)"
+                    className="rounded-lg border border-border bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+
+                {convertedPreview.items.length > 0 && (
+                  <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                    <p className="text-xs font-bold text-foreground">
+                      श्रेणी लिंक से प्राप्त खबरें (प्रीव्यू):
+                    </p>
+                    {convertedPreview.items.map((item, idx) => (
+                      <div
+                        key={item.link}
+                        className="rounded-lg border border-border bg-white p-2.5 text-xs space-y-0.5"
+                      >
+                        <p className="font-semibold text-foreground">
+                          {idx + 1}. {item.title}
+                        </p>
+                        {item.summary && (
+                          <p className="text-muted line-clamp-2">{item.summary}</p>
+                        )}
+                        <a
+                          href={item.link}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[11px] text-[#0c306a] hover:underline break-all"
+                        >
+                          {item.link}
+                        </a>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {convertedPreview.rssXml && (
+                  <details className="rounded-lg border border-border bg-white p-2.5 text-xs">
+                    <summary className="cursor-pointer font-semibold text-[#0c306a]">
+                      जनरेटेड RSS 2.0 XML कोड देखें
+                    </summary>
+                    <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap text-[11px] text-foreground bg-slate-50 p-2 rounded">
+                      {convertedPreview.rssXml}
+                    </pre>
+                  </details>
+                )}
+              </div>
+            )}
+
             {discovered.length > 0 && (
-              <div className="space-y-3 pt-2">
+              <div className="space-y-3 pt-1">
+                <p className="text-xs font-bold text-muted">
+                  अतिरिक्त उपलब्ध फ़ीड विकल्प ({discovered.length}):
+                </p>
                 {discovered.map((cand) => (
                   <div
                     key={cand.feedUrl}
-                    className="rounded-xl border border-[#cddefc] bg-[#eef4ff]/60 p-4 space-y-2"
+                    className="rounded-xl border border-border bg-background p-4 space-y-2"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <p className="font-bold text-sm text-[#0c306a]">{cand.title}</p>
-                        <p className="text-xs text-muted">{cand.feedUrl}</p>
+                        <p className="text-xs text-muted break-all">{cand.feedUrl}</p>
                         <p className="text-xs text-foreground mt-1">
-                          प्रारूप: <strong>{cand.format.toUpperCase()}</strong> • आइटम:{" "}
-                          {cand.itemCount}
+                          प्रारूप: <strong>{cand.format.toUpperCase()}</strong> • विधि:{" "}
+                          <strong>{cand.sourceMethod}</strong> • आइटम: {cand.itemCount}
                           {cand.sampleTitle ? ` • नमूना: ${cand.sampleTitle}` : ""}
                         </p>
                       </div>
@@ -598,42 +860,31 @@ export default function AiNewsroomPage() {
                         type="button"
                         onClick={() =>
                           runAction(`save-disc-${cand.feedUrl}`, async () => {
-                            await apiJson("/api/newsroom/sources", "POST", {
+                            const data = await apiJson("/api/newsroom/sources", "POST", {
                               name: confirmName.trim() || cand.title,
                               websiteUrl: discoverUrl,
                               feedUrl: cand.feedUrl,
+                              categorySlugs: [confirmCategorySlug || "desh"],
                               fetchIntervalMinutes: confirmInterval,
+                              autoFetch: true,
                             });
                             setDiscovered([]);
+                            setConvertedPreview(null);
                             setDiscoverUrl("");
-                            setTab("sources");
+                            if (data.source?.id) {
+                              setSourceFilter(data.source.id);
+                            }
+                            setTab("articles");
                             setNotice({
                               type: "success",
-                              text: "खोजी गई फ़ीड पुष्टि के बाद सहेज ली गई।",
+                              text: "चयनित फ़ीड सहेजकर श्रेणी समाचार लोड कर लिए गए।",
                             });
                           })
                         }
-                        className="rounded-lg bg-[#e30900] px-4 py-2 text-xs font-bold text-white cursor-pointer"
+                        className="rounded-lg bg-[#0c306a] px-4 py-2 text-xs font-bold text-white cursor-pointer"
                       >
-                        पुष्टि करें और स्रोत जोड़ें
+                        इस फ़ीड को सहेजें व फेच करें
                       </button>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                      <input
-                        value={confirmName}
-                        onChange={(e) => setConfirmName(e.target.value)}
-                        placeholder={`कस्टम नाम (डिफ़ॉल्ट: ${cand.title})`}
-                        className="rounded border border-border bg-white px-2.5 py-1.5 text-xs"
-                      />
-                      <input
-                        type="number"
-                        min={5}
-                        max={1440}
-                        value={confirmInterval}
-                        onChange={(e) => setConfirmInterval(Number(e.target.value) || 60)}
-                        placeholder="अंतराल (मिनट)"
-                        className="rounded border border-border bg-white px-2.5 py-1.5 text-xs"
-                      />
                     </div>
                   </div>
                 ))}
@@ -644,14 +895,45 @@ export default function AiNewsroomPage() {
 
         {/* TAB 4: FETCHED ARTICLES */}
         {tab === "articles" && (
-          <div className="space-y-3">
-            {articles.length === 0 ? (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-border bg-surface p-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-bold text-foreground">
+                  आयातित श्रेणी समाचार सूची
+                </p>
+                <p className="text-xs text-muted">
+                  किसी भी खबर को सीधे अनमोल संदेश के एडिटेबल फॉर्मेट में खोलें, रीराइट करें और प्रकाशित करें।
+                </p>
+              </div>
+              <select
+                aria-label="चैनल या स्रोत फ़िल्टर"
+                value={sourceFilter}
+                onChange={(e) => setSourceFilter(e.target.value)}
+                className="rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-semibold"
+              >
+                <option value="all">सभी स्रोत ({articles.length})</option>
+                {sources.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} ({articles.filter((a) => a.sourceId === s.id).length})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {articles.filter((a) => sourceFilter === "all" || a.sourceId === sourceFilter).length === 0 ? (
               <div className="rounded-xl border border-border bg-surface p-6 text-center text-sm text-muted">
-                अभी कोई आयातित लेख उपलब्ध नहीं है।
+                इस स्रोत/फ़िल्टर के लिए अभी कोई आयातित लेख उपलब्ध नहीं है।
               </div>
             ) : (
-              articles.map((art) => {
-                const chosenCat = selectedCatByArticle[art.id] ?? categories[0]?.id ?? "";
+              articles
+                .filter((a) => sourceFilter === "all" || a.sourceId === sourceFilter)
+                .map((art) => {
+                const parentSource = sources.find((s) => s.id === art.sourceId);
+                const sourceDefaultCatId =
+                  categories.find((c) => c.slug === parentSource?.categorySlugs?.[0])?.id ??
+                  categories[0]?.id ??
+                  "";
+                const chosenCat = selectedCatByArticle[art.id] ?? sourceDefaultCatId;
                 const isExpanded = expandedArticleId === art.id;
                 return (
                   <div
@@ -710,6 +992,56 @@ export default function AiNewsroomPage() {
                                 </option>
                               ))}
                             </select>
+                            {canCreateNews && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={busyAction === `ai-edit-${art.id}`}
+                                  onClick={() =>
+                                    runAction(`ai-edit-${art.id}`, async () => {
+                                      const data = await apiJson(
+                                        `/api/newsroom/articles/${art.id}/prepare-draft`,
+                                        "POST",
+                                        {
+                                          targetCategoryId: chosenCat,
+                                          mode: "ai_rewrite",
+                                        },
+                                      );
+                                      await refreshCmsData();
+                                      router.push(data.redirectUrl);
+                                    })
+                                  }
+                                  className="rounded-lg bg-[#e30900] px-3 py-1.5 text-xs font-bold text-white cursor-pointer disabled:opacity-60"
+                                >
+                                  {busyAction === `ai-edit-${art.id}`
+                                    ? "रीराइट कर खोल रहा है..."
+                                    : "AI रीराइट कर संपादक में खोलें →"}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busyAction === `man-edit-${art.id}`}
+                                  onClick={() =>
+                                    runAction(`man-edit-${art.id}`, async () => {
+                                      const data = await apiJson(
+                                        `/api/newsroom/articles/${art.id}/prepare-draft`,
+                                        "POST",
+                                        {
+                                          targetCategoryId: chosenCat,
+                                          mode: "manual_draft",
+                                        },
+                                      );
+                                      await refreshCmsData();
+                                      router.push(data.redirectUrl);
+                                    })
+                                  }
+                                  className="rounded-lg border border-[#0c306a] px-3 py-1.5 text-xs font-bold text-[#0c306a] hover:bg-[#eef4ff] cursor-pointer disabled:opacity-60"
+                                >
+                                  {busyAction === `man-edit-${art.id}`
+                                    ? "ड्राफ्ट खुल रहा है..."
+                                    : "ड्राफ्ट में खोलें →"}
+                                </button>
+                              </>
+                            )}
                             <button
                               type="button"
                               disabled={busyAction === `gen-${art.id}`}
@@ -948,20 +1280,18 @@ export default function AiNewsroomPage() {
                               type="button"
                               onClick={() =>
                                 runAction(`draft-${res.id}`, async () => {
-                                  await apiJson(
+                                  const saved = await apiJson(
                                     `/api/newsroom/results/${res.id}/save-draft`,
                                     "POST",
                                     { submitForReview: false },
                                   );
-                                  setNotice({
-                                    type: "success",
-                                    text: "लेख CMS ड्राफ्ट के रूप में सहेजा गया।",
-                                  });
+                                  await refreshCmsData();
+                                  router.push(`/admin/news/${saved.cmsArticleId}/edit`);
                                 })
                               }
                               className="rounded-lg border border-[#0c306a] px-3.5 py-1.5 text-xs font-bold text-[#0c306a] cursor-pointer"
                             >
-                              CMS ड्राफ्ट में सहेजें
+                              CMS संपादक में खोलें (ड्राफ्ट) →
                             </button>
                             {canSubmitNews && (
                               <button
@@ -1147,6 +1477,5 @@ export default function AiNewsroomPage() {
           </form>
         )}
       </div>
-    </AdminShell>
   );
 }

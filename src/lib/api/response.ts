@@ -124,10 +124,19 @@ export function handleApiFailure(error: unknown): NextResponse {
     );
   }
 
+  const rawCause =
+    typeof error === "object" && error !== null && "cause" in error
+      ? (error as { cause?: unknown }).cause
+      : undefined;
+  const errObj =
+    rawCause && typeof rawCause === "object"
+      ? (rawCause as Record<string, unknown>)
+      : typeof error === "object" && error !== null
+        ? (error as Record<string, unknown>)
+        : null;
+
   const mysqlCode =
-    typeof error === "object" && error !== null && "code" in error
-      ? String((error as { code?: unknown }).code)
-      : "";
+    errObj && "code" in errObj && errObj.code ? String(errObj.code) : "";
 
   if (mysqlCode === "ER_DUP_ENTRY") {
     return apiError(
@@ -148,6 +157,18 @@ export function handleApiFailure(error: unknown): NextResponse {
       "डेटाबेस सर्वर से संपर्क नहीं हो पा रहा है। कृपया कुछ समय बाद प्रयास करें।",
     );
   }
+
+  console.error("[API_INTERNAL_ERROR]", {
+    code: mysqlCode || undefined,
+    errno: errObj?.errno,
+    sqlState: errObj?.sqlState,
+    sqlMessage:
+      typeof errObj?.sqlMessage === "string"
+        ? errObj.sqlMessage.slice(0, 240)
+        : undefined,
+    message:
+      error instanceof Error ? error.message.slice(0, 160) : String(error).slice(0, 160),
+  });
 
   return apiError(
     500,

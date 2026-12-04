@@ -6,14 +6,14 @@ export const ROLE_METADATA: Record<
   { label: string; hindiLabel: string; description: string }
 > = {
   super_admin: {
-    label: "Super Admin",
-    hindiLabel: "सुपर एडमिन",
-    description: "पूर्ण सिस्टम, उपयोगकर्ता, सेटिंग्स, संपादकीय व ई-पेपर नियंत्रण।",
+    label: "Master Admin",
+    hindiLabel: "मास्टर एडमिन (Super Admin)",
+    description: "पूर्ण सिस्टम, उपयोगकर्ता, भूमिका पदानुक्रम, सेटिंग्स, संपादकीय व ई-पेपर नियंत्रण।",
   },
   administrator: {
-    label: "Administrator",
+    label: "Admin",
     hindiLabel: "प्रशासक (Admin)",
-    description: "उपयोगकर्ता, श्रेणियाँ, सेटिंग्स और समस्त सामग्री प्रबंधन।",
+    description: "अधीनस्थ रिपोर्टर व उपयोगकर्ता प्रबंधन, श्रेणियाँ, सेटिंग्स और सामग्री प्रकाशन।",
   },
   editor: {
     label: "Editor",
@@ -28,7 +28,7 @@ export const ROLE_METADATA: Record<
   reporter: {
     label: "Reporter",
     hindiLabel: "संवाददाता (Reporter)",
-    description: "समाचार ड्राफ्ट बनाना, मीडिया प्रीव्यू देखना व अनुमोदन हेतु प्रस्तुत करना।",
+    description: "समाचार रिपोर्ट बनाना, ड्राफ्ट संपादित करना व संपादकीय समीक्षा हेतु प्रस्तुत करना।",
   },
   content_writer: {
     label: "Content Writer",
@@ -39,6 +39,11 @@ export const ROLE_METADATA: Record<
     label: "E-Paper Manager",
     hindiLabel: "ई-पेपर प्रबंधक",
     description: "दैनिक ई-पेपर संस्करण, पृष्ठ क्रम, PDF चयन व प्रकाशन प्रबंधन।",
+  },
+  end_user: {
+    label: "End User",
+    hindiLabel: "सामान्य उपयोगकर्ता (End User)",
+    description: "सामान्य Google पंजीकृत पाठक खाता (प्रोफ़ाइल मात्र; कोई CMS या संपादकीय अनुमति नहीं)।",
   },
 };
 
@@ -51,6 +56,15 @@ export const ALL_ADMIN_ROLES: AdminRole[] = [
   "content_writer",
   "epaper_manager",
 ];
+
+export const ALL_SYSTEM_ROLES: AdminRole[] = [
+  ...ALL_ADMIN_ROLES,
+  "end_user",
+];
+
+export function isCmsStaffRole(role: AdminRole): boolean {
+  return role !== "reporter" && role !== "end_user";
+}
 
 /**
  * Centralized RBAC Permission Matrix.
@@ -149,15 +163,12 @@ export const ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
     "newsroom:generate",
   ],
   reporter: [
-    "dashboard:view",
     "news:view",
     "news:create",
     "news:edit_own",
     "news:submit",
     "media:view",
     "media:manage",
-    "newsroom:view",
-    "newsroom:generate",
   ],
   content_writer: [
     "dashboard:view",
@@ -174,6 +185,7 @@ export const ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
     "media:view",
     "media:manage",
   ],
+  end_user: [],
 };
 
 export function hasPermission(role: AdminRole, permission: AdminPermission): boolean {

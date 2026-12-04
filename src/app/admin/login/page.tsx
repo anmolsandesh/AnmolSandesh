@@ -3,10 +3,13 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { sanitizeAdminNextPath } from "@/lib/auth/route-guard";
+import { sanitizeAppNextPath } from "@/lib/auth/route-guard";
 
 interface ApiLoginResponse {
   ok?: boolean;
+  data?: {
+    redirectTo?: string;
+  };
   error?: {
     code?: string;
     message?: string;
@@ -59,7 +62,7 @@ export default function AdminLoginPage() {
     : null;
 
   const activeErrorMessage = formErrorMessage ?? oauthErrorMessage;
-  const targetPath = sanitizeAdminNextPath(searchParams.get("next"));
+  const targetPath = sanitizeAppNextPath(searchParams.get("next"), "/admin/dashboard");
   const googleAuthHref =
     targetPath && targetPath !== "/admin/dashboard"
       ? `/api/auth/google?next=${encodeURIComponent(targetPath)}`
@@ -113,7 +116,7 @@ export default function AdminLoginPage() {
         return;
       }
 
-      router.push(targetPath);
+      router.push(payload.data?.redirectTo || targetPath);
       router.refresh();
     } catch {
       setFormErrorMessage("सर्वर से संपर्क नहीं हो सका। कृपया नेटवर्क या सर्वर स्थिति जांचें।");

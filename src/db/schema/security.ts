@@ -23,6 +23,7 @@ export const ROLE_SLUGS = [
   "reporter",
   "content_writer",
   "epaper_manager",
+  "end_user",
 ] as const;
 
 export const roles = mysqlTable(
@@ -71,6 +72,11 @@ export const users = mysqlTable(
     primaryRoleId: char("primary_role_id", { length: 36 })
       .notNull()
       .references(() => roles.id, { onDelete: "restrict" }),
+    assignedAdminId: char("assigned_admin_id", { length: 36 }).references(
+      (): AnyMySqlColumn => users.id,
+      { onDelete: "set null" },
+    ),
+    avatarUrl: varchar("avatar_url", { length: 500 }),
     avatarMediaId: char("avatar_media_id", { length: 36 }).references(
       (): AnyMySqlColumn => mediaAssets.id,
       { onDelete: "set null" },
@@ -96,6 +102,7 @@ export const users = mysqlTable(
     uniqueIndex("uq_users_email").on(t.email),
     uniqueIndex("uq_users_google_sub").on(t.googleSub),
     index("idx_users_active_role").on(t.isActive, t.primaryRoleId, t.deletedAt),
+    index("idx_users_assigned_admin").on(t.assignedAdminId),
   ],
 );
 

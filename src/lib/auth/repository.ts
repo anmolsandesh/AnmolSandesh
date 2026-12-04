@@ -11,7 +11,7 @@ import {
   userRoles,
   users,
 } from "@/db/schema";
-import { ALL_ADMIN_ROLES, ROLE_METADATA, ROLE_PERMISSIONS } from "@/lib/admin/permissions";
+import { ALL_SYSTEM_ROLES, ROLE_METADATA, ROLE_PERMISSIONS } from "@/lib/admin/permissions";
 import type { AdminPermission, AdminRole } from "@/types/admin";
 import type { AuthenticatedUserDTO } from "./types";
 
@@ -22,6 +22,9 @@ export interface AuthUserRecord {
   passwordHash: string;
   googleSub?: string | null;
   emailVerifiedAt?: Date | null;
+  avatarUrl?: string | null;
+  assignedAdminId?: string | null;
+  assignedAdminName?: string | null;
   designation: string | null;
   role: AdminRole;
   permissions: AdminPermission[];
@@ -68,13 +71,23 @@ export interface AuthAuditLogInput {
   userAgent?: string | null;
 }
 
+export interface CreateSelfRegisteredEndUserInput {
+  name: string;
+  email: string;
+  googleSub: string;
+  avatarUrl?: string | null;
+  verifiedAt: Date;
+}
+
 export interface AuthRepository {
   findUserByEmail(email: string): Promise<AuthUserRecord | null>;
   findUserById(userId: string): Promise<AuthUserRecord | null>;
+  createSelfRegisteredEndUser(input: CreateSelfRegisteredEndUserInput): Promise<AuthUserRecord>;
   linkGoogleIdentity(
     userId: string,
     googleSub: string,
     verifiedAt: Date,
+    avatarUrl?: string | null,
   ): Promise<void>;
   incrementFailedLogin(
     userId: string,
@@ -91,7 +104,7 @@ export interface AuthRepository {
 }
 
 function isValidAdminRole(slug: string): slug is AdminRole {
-  return (ALL_ADMIN_ROLES as readonly string[]).includes(slug);
+  return (ALL_SYSTEM_ROLES as readonly string[]).includes(slug);
 }
 
 function isValidPermission(code: string): code is AdminPermission {
@@ -107,6 +120,9 @@ export function toAuthenticatedUserDTO(record: AuthUserRecord): AuthenticatedUse
     name: record.name,
     email: record.email,
     designation: record.designation,
+    avatarUrl: record.avatarUrl ?? null,
+    assignedAdminId: record.assignedAdminId ?? null,
+    assignedAdminName: record.assignedAdminName ?? null,
     role: record.role,
     roleLabel: meta.label,
     roleHindiLabel: meta.hindiLabel,
@@ -138,7 +154,17 @@ export function createDrizzleAuthRepository(db: AppDatabase): AuthRepository {
     const roleSlug: AdminRole =
       primaryRoleRow && isValidAdminRole(primaryRoleRow.slug)
         ? primaryRoleRow.slug
-        : "content_writer";
+        : "end_user";
+
+    let assignedAdminName: string | null = null;
+    if (row.assignedAdminId) {
+      const [adminRow] = await db
+        .select({ name: users.name })
+        .from(users)
+        .where(eq(users.id, row.assignedAdminId))
+        .limit(1);
+      assignedAdminName = adminRow?.name ?? null;
+    }
 
     const extraRoles = await db
       .select({ roleId: userRoles.roleId })
@@ -165,8 +191,8 @@ export function createDrizzleAuthRepository(db: AppDatabase): AuthRepository {
       }
     }
 
-    // Fallback to static matrix for the verified DB role if role_permissions has not been seeded yet
-    if (permSet.size === 0) {
+      // Fallback to static matrix for the verified DB role if role_permissions has not been seeded yet
+    if (permSet.size === 0 && roleSlug !== "end_user") {
       for (const fallbackPerm of ROLE_PERMISSIONS[roleSlug]) {
         permSet.add(fallbackPerm);
       }
@@ -179,6 +205,9 @@ export function createDrizzleAuthRepository(db: AppDatabase): AuthRepository {
       passwordHash: row.passwordHash,
       googleSub: row.googleSub ?? null,
       emailVerifiedAt: row.emailVerifiedAt ?? null,
+      avatarUrl: row.avatarUrl ?? null,
+      assignedAdminId: row.assignedAdminId ?? null,
+      assignedAdminName,
       designation: row.designation,
       role: roleSlug,
       permissions: Array.from(permSet),
@@ -210,16 +239,63 @@ export function createDrizzleAuthRepository(db: AppDatabase): AuthRepository {
       return hydrateUser(row);
     },
 
+    async createSelfRegisteredEndUser(
+      input: CreateSelfRegisteredEndUserInput,
+    ): Promise<AuthUserRecord> {
+      const normalizedEmail = input.email.trim().toLowerCase();
+      const [endUserRole] = await db
+        .select()
+        .from(roles)
+        .where(eq(roles.slug, "end_user"))
+        .limit(1);
+
+      if (!endUserRole) {
+        throw new AuthConfigurationError(
+          "The 'end_user' role is not seeded in the database roles table.",
+        );
+      }
+
+      const id = crypto.randomUUID();
+      const safeName =
+        input.name.trim().slice(0, 120) ||
+        normalizedEmail.split("@")[0]?.slice(0, 120) ||
+        "अनमोल संदेश पाठक";
+
+      await db.insert(users).values({
+        id,
+        name: safeName,
+        email: normalizedEmail,
+        passwordHash: "!OAUTH_NO_PASSWORD!",
+        googleSub: input.googleSub,
+        emailVerifiedAt: input.verifiedAt,
+        primaryRoleId: endUserRole.id,
+        assignedAdminId: null,
+        avatarUrl: input.avatarUrl ? input.avatarUrl.slice(0, 500) : null,
+        designation: "पंजीकृत पाठक (End User)",
+        isActive: true,
+        failedLoginAttempts: 0,
+        lastLoginAt: input.verifiedAt,
+      });
+
+      const created = await this.findUserById(id);
+      if (!created) {
+        throw new Error("Failed to load self-registered end user after insert.");
+      }
+      return created;
+    },
+
     async linkGoogleIdentity(
       userId: string,
       googleSub: string,
       verifiedAt: Date,
+      avatarUrl?: string | null,
     ): Promise<void> {
       await db
         .update(users)
         .set({
           googleSub,
           emailVerifiedAt: verifiedAt,
+          ...(avatarUrl ? { avatarUrl: avatarUrl.slice(0, 500) } : {}),
         })
         .where(and(eq(users.id, userId), isNull(users.googleSub)));
     },
@@ -386,11 +462,45 @@ export function createInMemoryTestAuthRepository(
       return { ...user, permissions: [...user.permissions] };
     },
 
-    async linkGoogleIdentity(userId, googleSub, verifiedAt) {
+    async createSelfRegisteredEndUser(input) {
+      const normalized = input.email.trim().toLowerCase();
+      for (const existing of userStore.values()) {
+        if (!existing.deletedAt && existing.email === normalized) {
+          throw new Error("Duplicate email in test auth store.");
+        }
+      }
+      const created: AuthUserRecord = {
+        id: crypto.randomUUID(),
+        name:
+          input.name.trim().slice(0, 120) ||
+          normalized.split("@")[0]?.slice(0, 120) ||
+          "Reader",
+        email: normalized,
+        passwordHash: "!OAUTH_NO_PASSWORD!",
+        googleSub: input.googleSub,
+        emailVerifiedAt: input.verifiedAt,
+        avatarUrl: input.avatarUrl ?? null,
+        assignedAdminId: null,
+        assignedAdminName: null,
+        designation: "पंजीकृत पाठक (End User)",
+        role: "end_user",
+        permissions: [],
+        isActive: true,
+        failedLoginAttempts: 0,
+        lockedUntil: null,
+        lastLoginAt: input.verifiedAt,
+        deletedAt: null,
+      };
+      userStore.set(created.id, created);
+      return { ...created, permissions: [] };
+    },
+
+    async linkGoogleIdentity(userId, googleSub, verifiedAt, avatarUrl) {
       const user = userStore.get(userId);
       if (user && !user.googleSub) {
         user.googleSub = googleSub;
         user.emailVerifiedAt = verifiedAt;
+        if (avatarUrl) user.avatarUrl = avatarUrl;
       }
     },
 

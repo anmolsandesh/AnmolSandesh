@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { INITIAL_ADMIN_ARTICLES, INITIAL_ADMIN_BREAKING, INITIAL_MEDIA_ITEMS, INITIAL_SITE_SETTINGS } from "@/data/admin-mock";
 import { MP_DISTRICTS, PRIMARY_CATEGORIES } from "@/data/categories";
 import { SAMPLE_EPAPER_EDITIONS } from "@/data/epaper-editions";
-import { ALL_ADMIN_ROLES, ROLE_METADATA, ROLE_PERMISSIONS } from "@/lib/admin/permissions";
+import { ALL_SYSTEM_ROLES, ROLE_METADATA, ROLE_PERMISSIONS } from "@/lib/admin/permissions";
 import { sql } from "drizzle-orm";
 import { closePool, requireDb } from "./client";
 import { loadLocalEnvForCli } from "./cli-env";
@@ -79,13 +79,14 @@ async function seedDatabase(): Promise<void> {
       administrator: 90,
       editor: 80,
       sub_editor: 60,
+      epaper_manager: 50,
       reporter: 40,
       content_writer: 30,
-      epaper_manager: 50,
+      end_user: 10,
     } as const;
 
     const roleIdBySlug = new Map<string, string>();
-    for (const roleSlug of ALL_ADMIN_ROLES) {
+    for (const roleSlug of ALL_SYSTEM_ROLES) {
       const meta = ROLE_METADATA[roleSlug];
       const roleId = stableUuid(`role:${roleSlug}`);
       roleIdBySlug.set(roleSlug, roleId);
@@ -134,7 +135,7 @@ async function seedDatabase(): Promise<void> {
         });
     }
 
-    for (const roleSlug of ALL_ADMIN_ROLES) {
+    for (const roleSlug of ALL_SYSTEM_ROLES) {
       const roleId = roleIdBySlug.get(roleSlug)!;
       for (const permCode of ROLE_PERMISSIONS[roleSlug]) {
         const permissionId = permissionIdByCode.get(permCode)!;

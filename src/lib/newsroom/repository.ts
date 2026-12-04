@@ -39,6 +39,11 @@ import { parseRssOrAtomFeed } from "./rss-parser";
 import { computeNextRetryDate, isSourceDueForFetch } from "./scheduler";
 import { assertSafeRemoteUrl, safeFetchText } from "./ssrf";
 import { normalizeArticleUrl, normalizeHeadline, sha256Hex } from "./url-normalizer";
+import {
+  convertWebHtmlToRss,
+  isConvertedWebFeedUrl,
+  stripConverterMarker,
+} from "./web-to-rss";
 
 function toIso(d: Date | null | undefined): string | null {
   return d ? d.toISOString() : null;
@@ -476,7 +481,21 @@ export class DrizzleNewsroomRepository {
       if (source.etag) headers["If-None-Match"] = source.etag;
       if (source.lastModified) headers["If-Modified-Since"] = source.lastModified;
 
-      const res = await safeFetchText(source.feedUrl, { headers, timeoutMs: 12_000 });
+      const isConvertedWebSource = isConvertedWebFeedUrl(source.feedUrl);
+      const targetFetchUrl = isConvertedWebSource
+        ? stripConverterMarker(source.websiteUrl)
+        : source.feedUrl;
+
+      const res = await safeFetchText(targetFetchUrl, {
+        headers: isConvertedWebSource
+          ? {
+              ...headers,
+              "Accept-Language": "hi-IN,hi;q=0.9,en-US;q=0.8,en;q=0.7",
+            }
+          : headers,
+        maxBytes: isConvertedWebSource ? 4 * 1024 * 1024 : undefined,
+        timeoutMs: 12_000,
+      });
 
       if (res.notModified) {
         const finishedAt = new Date();
@@ -497,8 +516,20 @@ export class DrizzleNewsroomRepository {
         throw new Error(`फ़ीड सर्वर से त्रुटि प्रतिक्रिया मिली (HTTP ${res.status})।`);
       }
 
-      const parsed = parseRssOrAtomFeed(res.text, res.finalUrl);
-      const itemsToProcess = parsed.items.slice(0, 25);
+      const feedXml = isConvertedWebSource
+        ? convertWebHtmlToRss(res.text, res.finalUrl, {
+            titleOverride: source.name,
+            maxItems: 30,
+          }).rssXml
+        : res.text;
+
+      const parsed = parseRssOrAtomFeed(feedXml, res.finalUrl);
+      if (isConvertedWebSource && parsed.items.length === 0) {
+        throw new Error(
+          "इस वेब लिंक पर श्रेणी की कोई समाचार सूची नहीं मिली। कृपया श्रेणी URL की जाँच करें।",
+        );
+      }
+      const itemsToProcess = parsed.items.slice(0, 30);
 
       // Load recent imported articles & CMS articles for duplicate comparison
       const recentImported = await this.db
@@ -1386,6 +1417,250 @@ export class DrizzleNewsroomRepository {
     });
 
     return { cmsArticleId, workflowStatus };
+  }
+
+  async getSourceFeedXml(
+    sourceId: string,
+  ): Promise<{ sourceName: string; xml: string }> {
+    const [source] = await this.db
+      .select()
+      .from(rssSources)
+      .where(eq(rssSources.id, sourceId))
+      .limit(1);
+    if (!source) {
+      throw new ApiDomainError(404, "NOT_FOUND", "RSS स्रोत नहीं मिला।");
+    }
+
+    const isConverted = isConvertedWebFeedUrl(source.feedUrl);
+    const targetUrl = isConverted
+      ? stripConverterMarker(source.websiteUrl)
+      : source.feedUrl;
+    const res = await safeFetchText(targetUrl, {
+      maxBytes: isConverted ? 4 * 1024 * 1024 : undefined,
+      timeoutMs: 12_000,
+    });
+    if (res.status < 200 || res.status >= 400 || !res.text.trim()) {
+      throw new ApiDomainError(
+        503,
+        "FEED_UNAVAILABLE",
+        `स्रोत फ़ीड प्राप्त नहीं हो सकी (HTTP ${res.status})।`,
+      );
+    }
+
+    if (isConverted) {
+      const converted = convertWebHtmlToRss(res.text, res.finalUrl, {
+        titleOverride: source.name,
+        maxItems: 30,
+      });
+      return { sourceName: source.name, xml: converted.rssXml };
+    }
+
+    parseRssOrAtomFeed(res.text, res.finalUrl);
+    return { sourceName: source.name, xml: res.text };
+  }
+
+  async prepareImportedArticleCmsDraft(input: {
+    importedArticleId: string;
+    targetCategoryId?: string | null;
+    actorUserId: string;
+    mode: "ai_rewrite" | "manual_draft";
+    editorialInstructions?: string | null;
+  }): Promise<{
+    cmsArticleId: string;
+    workflowStatus: "draft" | "submitted";
+    redirectUrl: string;
+    reusedExisting: boolean;
+  }> {
+    const [imp] = await this.db
+      .select()
+      .from(importedArticles)
+      .where(eq(importedArticles.id, input.importedArticleId))
+      .limit(1);
+    if (!imp) {
+      throw new ApiDomainError(404, "NOT_FOUND", "आयातित लेख नहीं मिला।");
+    }
+    if (imp.isExcluded) {
+      throw new ApiDomainError(
+        422,
+        "ARTICLE_EXCLUDED",
+        "बहिष्कृत लेख को संपादक में नहीं खोला जा सकता। पहले पुनः बहाल करें।",
+      );
+    }
+
+    const [source] = await this.db
+      .select()
+      .from(rssSources)
+      .where(eq(rssSources.id, imp.sourceId))
+      .limit(1);
+
+    const existingResults = await this.db
+      .select({ cmsArticleId: aiGenerationResults.cmsArticleId })
+      .from(aiGenerationResults)
+      .where(eq(aiGenerationResults.importedArticleId, imp.id))
+      .orderBy(desc(aiGenerationResults.createdAt))
+      .limit(5);
+
+    for (const candidateResult of existingResults) {
+      if (!candidateResult.cmsArticleId) continue;
+      const [cmsRow] = await this.db
+        .select({ id: articles.id, workflowStatus: articles.workflowStatus })
+        .from(articles)
+        .where(
+          and(
+            eq(articles.id, candidateResult.cmsArticleId),
+            isNull(articles.deletedAt),
+          ),
+        )
+        .limit(1);
+      if (cmsRow && input.mode === "ai_rewrite") {
+        return {
+          cmsArticleId: cmsRow.id,
+          workflowStatus: cmsRow.workflowStatus === "submitted" ? "submitted" : "draft",
+          redirectUrl: `/admin/news/${cmsRow.id}/edit`,
+          reusedExisting: true,
+        };
+      }
+    }
+
+    const preferredSlug = source?.categorySlugsJson?.[0];
+    const [cat] = input.targetCategoryId
+      ? await this.db
+          .select()
+          .from(categories)
+          .where(eq(categories.id, input.targetCategoryId))
+          .limit(1)
+      : preferredSlug
+        ? await this.db
+            .select()
+            .from(categories)
+            .where(eq(categories.slug, preferredSlug))
+            .limit(1)
+        : [];
+    const [fallbackCat] = cat
+      ? [cat]
+      : await this.db.select().from(categories).limit(1);
+    if (!fallbackCat) {
+      throw new ApiDomainError(422, "NO_CATEGORY", "कोई वैध समाचार श्रेणी उपलब्ध नहीं है।");
+    }
+
+    if (input.mode === "ai_rewrite") {
+      const job = await this.createAiJob(
+        {
+          importedArticleId: imp.id,
+          targetCategoryId: fallbackCat.id,
+          editorialInstructions: input.editorialInstructions,
+          executeImmediately: true,
+        },
+        input.actorUserId,
+      );
+
+      if (job.status !== "completed") {
+        throw new ApiDomainError(
+          422,
+          "AI_GENERATION_FAILED",
+          job.errorMessage ??
+            "AI रीराइट पूर्ण नहीं हो सका। आप 'ड्राफ्ट में खोलें' विकल्प से सीधे संपादन कर सकते हैं।",
+        );
+      }
+
+      const [latestResult] = await this.db
+        .select()
+        .from(aiGenerationResults)
+        .where(eq(aiGenerationResults.jobId, job.id))
+        .orderBy(desc(aiGenerationResults.createdAt))
+        .limit(1);
+
+      if (!latestResult) {
+        throw new ApiDomainError(500, "INTERNAL_ERROR", "AI परिणाम लोड नहीं हो सका।");
+      }
+
+      const saved = await this.saveResultToCmsDraft(
+        latestResult.id,
+        input.actorUserId,
+        false,
+      );
+      return {
+        cmsArticleId: saved.cmsArticleId,
+        workflowStatus: saved.workflowStatus,
+        redirectUrl: `/admin/news/${saved.cmsArticleId}/edit`,
+        reusedExisting: false,
+      };
+    }
+
+    // Manual Editable Draft Mode: prefill Anmol Sandesh editor directly from source text
+    const rawBody =
+      imp.extractedText?.trim() ||
+      imp.originalDescription?.trim() ||
+      imp.originalTitle.trim();
+    const rawParagraphs = rawBody
+      .split(/\n{2,}/)
+      .map((p) => p.trim())
+      .filter((p) => p.length >= 12)
+      .slice(0, 25);
+    const contentBlocks = rawParagraphs.length > 0 ? rawParagraphs : [rawBody];
+    const contentText = contentBlocks.join("\n\n");
+    const rawSummary = (imp.originalDescription?.trim() || contentBlocks[0] || imp.originalTitle)
+      .replace(/\s+/g, " ")
+      .slice(0, 500);
+    const summary =
+      rawSummary.length >= 15
+        ? rawSummary
+        : `${imp.originalTitle} — ${source?.name ?? "स्रोत रिपोर्ट"}`.slice(0, 500);
+    const title = imp.originalTitle.trim().slice(0, 255);
+    const wordCount = contentText.split(/\s+/).filter(Boolean).length;
+    const readTimeMinutes = Math.max(1, Math.min(15, Math.ceil(wordCount / 180)));
+    const sourceLabel = source?.name ? `स्रोत: ${source.name}` : "बाहरी वेब स्रोत";
+    const cmsArticleId = crypto.randomUUID();
+
+    await this.db.transaction(async (tx) => {
+      await tx.insert(articles).values({
+        id: cmsArticleId,
+        slug: makeUniqueSlug(title),
+        title,
+        summary,
+        contentBlocksJson: contentBlocks,
+        contentText,
+        primaryCategoryId: fallbackCat.id,
+        featuredImageAttribution: sourceLabel,
+        supportingNotes: `मूल शीर्षक: ${imp.originalTitle}\nमूल लिंक: ${imp.originalUrl}\nचैनल: ${source?.name ?? "अज्ञात"}`,
+        workflowStatus: "draft",
+        sourceType: "rss",
+        readTimeMinutes,
+        seoTitle: title.slice(0, 70),
+        seoDescription: summary.slice(0, 160),
+        createdBy: input.actorUserId,
+        updatedBy: input.actorUserId,
+      });
+
+      await tx.insert(articleSources).values({
+        id: crypto.randomUUID(),
+        articleId: cmsArticleId,
+        sourceName: source?.name?.slice(0, 160) || "बाहरी वेब स्रोत",
+        sourceType: "rss",
+        sourceUrl: imp.originalUrl,
+        attributionText: sourceLabel,
+      });
+
+      await tx.insert(activityLogs).values({
+        id: crypto.randomUUID(),
+        actorUserId: input.actorUserId,
+        actorName: "AI Newsroom",
+        actorRoleSlug: "admin",
+        action: "imported_article_opened_in_editor",
+        entityType: "news",
+        entityId: cmsArticleId,
+        entityLabel: title.slice(0, 255),
+        status: "success",
+        details: "आयातित समाचार को संपादक ड्राफ्ट में खोला गया",
+      });
+    });
+
+    return {
+      cmsArticleId,
+      workflowStatus: "draft",
+      redirectUrl: `/admin/news/${cmsArticleId}/edit`,
+      reusedExisting: false,
+    };
   }
 
   async runDueScheduledWork(): Promise<{

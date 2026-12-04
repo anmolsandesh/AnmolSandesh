@@ -36,7 +36,8 @@ export type NewsWorkflowAction =
   | "publish"
   | "unpublish"
   | "reject"
-  | "archive";
+  | "archive"
+  | "assign";
 
 const WORKFLOW_ACTIONS = new Set<NewsWorkflowAction>([
   "submit",
@@ -46,6 +47,7 @@ const WORKFLOW_ACTIONS = new Set<NewsWorkflowAction>([
   "unpublish",
   "reject",
   "archive",
+  "assign",
 ]);
 
 export async function handleNewsGet(request: Request, deps: CmsApiDeps = {}) {
@@ -60,7 +62,8 @@ export async function handleNewsGet(request: Request, deps: CmsApiDeps = {}) {
 
       const backend = getProtectedBackend(deps);
       const canSeeAll = userHasPermission(user, "news:edit_any");
-      const canSeePublished = user.role === "reporter";
+      const mineOnly = url.searchParams.get("mine") === "1";
+      const canSeePublished = !mineOnly && user.role === "reporter";
 
       const result = await backend.queryNews({
         page: query.page,
@@ -70,7 +73,7 @@ export async function handleNewsGet(request: Request, deps: CmsApiDeps = {}) {
         subcategory: query.subcategory || undefined,
         status: query.status,
         author: query.author || undefined,
-        createdBy: query.createdBy || undefined,
+        createdBy: mineOnly ? user.id : query.createdBy || undefined,
         dateFrom: query.dateFrom,
         dateTo: query.dateTo,
         sort: query.sort,
@@ -124,12 +127,17 @@ export async function handleNewsPost(request: Request, deps: CmsApiDeps = {}) {
     }
 
     const data = validation.data;
+    const canSetPlacementFlags = userHasPermission(user, "news:publish");
     const resolvedSlug = data.slug ?? toSafeSlug(data.title, "news");
     const backend = getProtectedBackend(deps);
 
     const created = await backend.createNews(
       {
         ...data,
+        isLead: canSetPlacementFlags ? data.isLead : false,
+        isTopStory: canSetPlacementFlags ? data.isTopStory : false,
+        isBreaking: canSetPlacementFlags ? data.isBreaking : false,
+        isTrending: canSetPlacementFlags ? data.isTrending : false,
         slug: resolvedSlug,
         author: data.author ?? user.name,
         readTimeMinutes:
@@ -216,7 +224,15 @@ export async function handleNewsItemPatch(
       throw new ApiDomainError(422, "VALIDATION_ERROR", validation.message, validation.details);
     }
 
-    const updated = await backend.updateNews(existing.id, validation.data, actor);
+    const patchData = { ...validation.data };
+    if (!userHasPermission(user, "news:publish")) {
+      delete patchData.isLead;
+      delete patchData.isTopStory;
+      delete patchData.isBreaking;
+      delete patchData.isTrending;
+    }
+
+    const updated = await backend.updateNews(existing.id, patchData, actor);
     await safeRevalidateTags(["news", `category:${updated.categorySlug}`]);
     return apiOk(updated);
   } catch (error) {
@@ -358,6 +374,23 @@ export async function handleNewsWorkflowAction(
       case "archive":
         targetStatus = "archived";
         break;
+      case "assign": {
+        requirePermission(user, "news:review");
+        const reviewerId =
+          typeof b.reviewerId === "string" && b.reviewerId.trim()
+            ? b.reviewerId.trim()
+            : null;
+        if (backend.assignNewsReviewer) {
+          const reassigned = await backend.assignNewsReviewer(
+            existing.id,
+            reviewerId,
+            reason,
+            actor,
+          );
+          return apiOk(reassigned);
+        }
+        return apiOk(existing);
+      }
     }
 
     assertWorkflowTransitionAccess(user, currentStatus, targetStatus, reason);

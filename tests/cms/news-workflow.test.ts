@@ -317,3 +317,150 @@ test("Editorial workflow transitions, scheduling, pagination, public isolation, 
   assert.ok(logs.some((l) => l.action === "news.status.published"));
   assert.ok(logs.some((l) => l.action === "news.deleted"));
 });
+
+test("Reporter revision loop preserves feedback, supporting notes, source URL, and never auto-publishes on approval", async () => {
+  const { depsFor } = await setupCmsTestHarness();
+
+  const createRes = await handleNewsPost(
+    new Request("https://anmolsandesh.org/api/news", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "https://anmolsandesh.org" },
+      body: JSON.stringify({
+        title: "जबलपुर नर्मदा संरक्षण विशेष ग्राउंड रिपोर्ट",
+        slug: "jabalpur-narmada-ground-report",
+        subheadline: "स्थानीय प्रशासन और नागरिकों की संयुक्त पहल",
+        summary: "जबलपुर में नर्मदा तट स्वच्छता एवं जल संरक्षण अभियान पर विस्तृत रिपोर्ट।",
+        content: ["नर्मदा किनारे नए सीवेज ट्रीटमेंट प्लांट का निरीक्षण किया गया।"],
+        categorySlug: "madhya-pradesh",
+        district: "जबलपुर",
+        location: "ग्वारीघाट, जबलपुर",
+        sourceUrl: "https://mpinfo.org/example-source",
+        supportingNotes: "नगर निगम आयुक्त से बाइट संलग्न है।",
+      }),
+    }),
+    depsFor("rep-1"),
+  );
+  assert.equal(createRes.status, 201);
+  const created = ((await createRes.json()) as {
+    data: { id: string; location?: string; supportingNotes?: string; sourceUrl?: string };
+  }).data;
+  assert.equal(created.location, "ग्वारीघाट, जबलपुर");
+  assert.equal(created.supportingNotes, "नगर निगम आयुक्त से बाइट संलग्न है।");
+  assert.equal(created.sourceUrl, "https://mpinfo.org/example-source");
+
+  // Reporter cannot self-approve
+  const selfApproveRes = await handleNewsWorkflowAction(
+    new Request(`https://anmolsandesh.org/api/news/${created.id}/approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "https://anmolsandesh.org" },
+      body: "{}",
+    }),
+    created.id,
+    "approve",
+    depsFor("rep-1"),
+  );
+  assert.equal(selfApproveRes.status, 403);
+
+  // Reporter submits story -> cannot edit while submitted
+  const submitRes = await handleNewsWorkflowAction(
+    new Request(`https://anmolsandesh.org/api/news/${created.id}/submit`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "https://anmolsandesh.org" },
+      body: "{}",
+    }),
+    created.id,
+    "submit",
+    depsFor("rep-1"),
+  );
+  assert.equal(submitRes.status, 200);
+
+  const editWhileSubmitted = await handleNewsItemPatch(
+    new Request(`https://anmolsandesh.org/api/news/${created.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Origin: "https://anmolsandesh.org" },
+      body: JSON.stringify({ title: "प्रस्तुत होने के बाद अवैध संपादन" }),
+    }),
+    created.id,
+    depsFor("rep-1"),
+  );
+  assert.equal(editWhileSubmitted.status, 403);
+
+  // Editor requests revision without feedback -> 403; with feedback -> 200
+  const emptyRev = await handleNewsWorkflowAction(
+    new Request(`https://anmolsandesh.org/api/news/${created.id}/review`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "https://anmolsandesh.org" },
+      body: JSON.stringify({ decision: "revision_requested", reason: "" }),
+    }),
+    created.id,
+    "review",
+    depsFor("ed-1"),
+  );
+  assert.equal(emptyRev.status, 403);
+
+  const revRes = await handleNewsWorkflowAction(
+    new Request(`https://anmolsandesh.org/api/news/${created.id}/review`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "https://anmolsandesh.org" },
+      body: JSON.stringify({
+        decision: "revision_requested",
+        reason: "कृपया आधिकारिक प्रेस विज्ञप्ति लिंक और आँकड़े जोड़ें।",
+      }),
+    }),
+    created.id,
+    "review",
+    depsFor("ed-1"),
+  );
+  assert.equal(revRes.status, 200);
+
+  // Reporter edits revision_requested story & resubmits
+  const editRev = await handleNewsItemPatch(
+    new Request(`https://anmolsandesh.org/api/news/${created.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Origin: "https://anmolsandesh.org" },
+      body: JSON.stringify({ subheadline: "आधिकारिक आँकड़ों सहित संशोधित रिपोर्ट" }),
+    }),
+    created.id,
+    depsFor("rep-1"),
+  );
+  assert.equal(editRev.status, 200);
+
+  const resubmitRes = await handleNewsWorkflowAction(
+    new Request(`https://anmolsandesh.org/api/news/${created.id}/submit`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "https://anmolsandesh.org" },
+      body: "{}",
+    }),
+    created.id,
+    "submit",
+    depsFor("rep-1"),
+  );
+  assert.equal(resubmitRes.status, 200);
+
+  // Editor assigns reviewer & approves -> status becomes 'approved', NEVER 'published' automatically
+  const assignRes = await handleNewsWorkflowAction(
+    new Request(`https://anmolsandesh.org/api/news/${created.id}/assign`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "https://anmolsandesh.org" },
+      body: JSON.stringify({ reviewerId: "ed-1", reason: "समीक्षा हेतु आवंटित" }),
+    }),
+    created.id,
+    "assign",
+    depsFor("ed-1"),
+  );
+  assert.equal(assignRes.status, 200);
+
+  const approveRes = await handleNewsWorkflowAction(
+    new Request(`https://anmolsandesh.org/api/news/${created.id}/approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "https://anmolsandesh.org" },
+      body: "{}",
+    }),
+    created.id,
+    "approve",
+    depsFor("ed-1"),
+  );
+  assert.equal(approveRes.status, 200);
+  const approvedArticle = ((await approveRes.json()) as { data: { status: string } }).data;
+  assert.equal(approvedArticle.status, "approved");
+});

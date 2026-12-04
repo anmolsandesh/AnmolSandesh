@@ -49,7 +49,7 @@ export default function AdminNewsListPage() {
             समाचार प्रबंधन (News Management)
           </h1>
           <p className="mt-1 text-xs text-muted">
-            कुल {articles.length} सैंपल/डेमो लेख • फ़िल्टर परिणाम: {filtered.length}
+            कुल {articles.length} समाचार लेख • फ़िल्टर परिणाम: {filtered.length}
           </p>
         </div>
 

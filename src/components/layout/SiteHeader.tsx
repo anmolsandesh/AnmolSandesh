@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { PRIMARY_CATEGORIES } from "@/data/categories";
+import { HeaderProfileMenu } from "@/components/layout/HeaderProfileMenu";
 import { TopUtilityDate } from "@/components/layout/TopUtilityDate";
 
 export function SiteHeader() {
@@ -103,9 +104,6 @@ export function SiteHeader() {
           </div>
 
           <div className="flex items-center gap-3 sm:gap-4 shrink-0">
-            <Link href="/epaper" className="hover:text-[#cddefc] transition-colors font-medium">
-              ई-पेपर
-            </Link>
             <Link href="/videos" className="hidden sm:inline hover:text-[#cddefc] transition-colors">
               वीडियो
             </Link>
@@ -181,18 +179,11 @@ export function SiteHeader() {
                 </p>
               </div>
             </Link>
-
-            <Link
-              href="/epaper"
-              className="lg:hidden inline-flex items-center gap-1 rounded-md bg-[#e30900] px-2.5 py-2 text-xs font-semibold text-white hover:opacity-95 shrink-0"
-            >
-              ई-पेपर
-            </Link>
           </div>
 
-          {/* Desktop Search + E-Paper CTA */}
-          <div className="hidden lg:flex items-center gap-3 flex-1 max-w-xl justify-end">
-            <search className="w-72 shrink-0">
+          {/* Desktop Search + Profile/Login Menu */}
+          <div className="flex items-center gap-2.5 sm:gap-3 lg:flex-1 lg:max-w-xl justify-end shrink-0">
+            <search className="hidden lg:block w-72 shrink-0">
               <form onSubmit={handleSearchSubmit} className="relative flex items-center">
                 <label htmlFor={searchInputId} className="sr-only">
                   समाचार खोजें
@@ -217,12 +208,7 @@ export function SiteHeader() {
                 </button>
               </form>
             </search>
-            <Link
-              href="/epaper"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#e30900] px-4 py-2 text-xs font-bold text-white hover:bg-[#c80800] transition-colors shadow-xs shrink-0"
-            >
-              आज का ई-पेपर
-            </Link>
+            <HeaderProfileMenu />
           </div>
         </div>
 
@@ -251,12 +237,6 @@ export function SiteHeader() {
                 </button>
               </form>
             </search>
-            <Link
-              href="/epaper"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#e30900] px-4 py-2 text-xs font-bold text-white hover:bg-[#c80800] transition-colors shadow-xs shrink-0"
-            >
-              आज का ई-पेपर
-            </Link>
           </div>
         )}
       </div>

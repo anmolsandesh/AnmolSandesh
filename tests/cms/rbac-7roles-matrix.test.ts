@@ -220,6 +220,17 @@ test("7-role server-side API authorization matrix enforces allowed and denied op
       settingsManage: false,
       activityView: false,
     },
+    end_user: {
+      newsCreate: false,
+      editReporterDraft: false,
+      newsPublish: false,
+      categoriesManage: false,
+      mediaUpload: false,
+      epaperManage: false,
+      breakingManage: false,
+      settingsManage: false,
+      activityView: false,
+    },
   };
 
   for (const role of ALL_7_ROLES) {

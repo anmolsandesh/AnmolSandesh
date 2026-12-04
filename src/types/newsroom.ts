@@ -36,13 +36,26 @@ export type AiEditorialStatus =
   | "approved"
   | "rejected";
 
+export interface WebConvertedArticlePreview {
+  title: string;
+  link: string;
+  summary: string | null;
+  publishedAt: string | null;
+  imageUrl: string | null;
+  author: string | null;
+}
+
 export interface DiscoveredFeedCandidate {
   feedUrl: string;
   title: string;
   format: RssFeedFormat;
   itemCount: number;
   sampleTitle?: string;
-  sourceMethod: "html_link" | "common_path" | "direct_feed";
+  sourceMethod: "html_link" | "common_path" | "direct_feed" | "html_converter";
+  isCategorySpecific?: boolean;
+  sourceWebsiteUrl?: string;
+  previewItems?: WebConvertedArticlePreview[];
+  rssXml?: string;
 }
 
 export interface RssSourceDTO {

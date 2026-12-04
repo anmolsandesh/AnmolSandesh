@@ -408,3 +408,139 @@ test("getGoogleOAuthConfig fails closed when required OAuth env vars are missing
     mutableEnv.GOOGLE_CLIENT_ID = origId;
   }
 });
+
+test("Public header Google OAuth self-signup assigns End User only and redirects existing roles to DB dashboards", async () => {
+  const mutableEnv = process.env as Record<string, string | undefined>;
+  const prevOrigin = mutableEnv.APP_ORIGIN;
+  mutableEnv.APP_ORIGIN = "https://anmolsandesh.org";
+
+  try {
+    const repo = createInMemoryTestAuthRepository([
+      {
+        id: "rep-10",
+        name: "Field Reporter",
+        email: "reporter.bhopal@gmail.com",
+        passwordHash: "!OAUTH_NO_PASSWORD!",
+        designation: "Reporter",
+        role: "reporter",
+        permissions: [...ROLE_PERMISSIONS.reporter],
+        isActive: true,
+        failedLoginAttempts: 0,
+        lockedUntil: null,
+        lastLoginAt: null,
+        deletedAt: null,
+      },
+      {
+        id: "suspended-1",
+        name: "Suspended Account",
+        email: "suspended@gmail.com",
+        passwordHash: "!OAUTH_NO_PASSWORD!",
+        designation: "Reporter",
+        role: "reporter",
+        permissions: [...ROLE_PERMISSIONS.reporter],
+        isActive: false,
+        failedLoginAttempts: 0,
+        lockedUntil: null,
+        lastLoginAt: null,
+        deletedAt: null,
+      },
+    ]);
+
+    const limiter = new SlidingWindowRateLimiter(30, 60_000);
+
+    // 1. Public Sign Up creates strict End User & redirects to /profile
+    const pubStart = await handleGoogleAuthStart(
+      new Request("http://127.0.0.1:3000/api/auth/google?entry=public&mode=signup&next=/", {
+        method: "GET",
+      }),
+      {
+        getRepo: () => repo,
+        getGoogleConfig: () => TEST_OAUTH_CONFIG,
+        rateLimiter: limiter,
+        isProduction: true,
+      },
+    );
+    assert.equal(pubStart.status, 302);
+    const pubTxCookie = pubStart.cookies.get(OAUTH_TX_COOKIE_NAME)!;
+    const pubState = new URL(pubStart.headers.get("location")!).searchParams.get("state")!;
+    const pubNonce = new URL(pubStart.headers.get("location")!).searchParams.get("nonce")!;
+
+    const pubCallback = await handleGoogleAuthCallback(
+      new Request(
+        `http://127.0.0.1:3000/api/auth/google/callback?code=c1&state=${encodeURIComponent(pubState)}`,
+      ),
+      {
+        getRepo: () => repo,
+        getGoogleConfig: () => TEST_OAUTH_CONFIG,
+        explicitTxCookie: pubTxCookie.value,
+        rateLimiter: limiter,
+        isProduction: true,
+        exchangeCode: async () => "mock-token",
+        verifyIdToken: async (_t, _c, expectedNonce) => {
+          assert.equal(expectedNonce, pubNonce);
+          return {
+            sub: "new-reader-sub-1",
+            email: "new.reader@gmail.com",
+            emailVerified: true,
+            name: "New Public Reader",
+          };
+        },
+      },
+    );
+    assert.equal(pubCallback.status, 302);
+    assert.equal(pubCallback.headers.get("location"), "https://anmolsandesh.org/profile");
+    const createdReader = await repo.findUserByEmail("new.reader@gmail.com");
+    assert.equal(createdReader?.role, "end_user");
+    assert.deepEqual(createdReader?.permissions, []);
+
+    // 2. Assigned Reporter logging in from "/" redirects straight to /reporter
+    const repCallback = await handleGoogleAuthCallback(
+      new Request(
+        `http://127.0.0.1:3000/api/auth/google/callback?code=c2&state=${encodeURIComponent(pubState)}`,
+      ),
+      {
+        getRepo: () => repo,
+        getGoogleConfig: () => TEST_OAUTH_CONFIG,
+        explicitTxCookie: pubTxCookie.value,
+        rateLimiter: limiter,
+        isProduction: true,
+        exchangeCode: async () => "mock-token-2",
+        verifyIdToken: async () => ({
+          sub: "reporter-sub-10",
+          email: "reporter.bhopal@gmail.com",
+          emailVerified: true,
+          name: "Field Reporter",
+        }),
+      },
+    );
+    assert.equal(repCallback.status, 302);
+    assert.equal(repCallback.headers.get("location"), "https://anmolsandesh.org/reporter");
+
+    // 3. Suspended user is blocked cleanly
+    const suspCallback = await handleGoogleAuthCallback(
+      new Request(
+        `http://127.0.0.1:3000/api/auth/google/callback?code=c3&state=${encodeURIComponent(pubState)}`,
+      ),
+      {
+        getRepo: () => repo,
+        getGoogleConfig: () => TEST_OAUTH_CONFIG,
+        explicitTxCookie: pubTxCookie.value,
+        rateLimiter: limiter,
+        isProduction: true,
+        exchangeCode: async () => "mock-token-3",
+        verifyIdToken: async () => ({
+          sub: "susp-sub",
+          email: "suspended@gmail.com",
+          emailVerified: true,
+        }),
+      },
+    );
+    assert.equal(suspCallback.status, 302);
+    assert.equal(
+      suspCallback.headers.get("location"),
+      "https://anmolsandesh.org/admin/login?error=account_inactive",
+    );
+  } finally {
+    mutableEnv.APP_ORIGIN = prevOrigin;
+  }
+});

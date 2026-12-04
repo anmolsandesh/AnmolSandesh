@@ -28,7 +28,7 @@ export function proxy(request: NextRequest) {
       headers: requestHeaders,
     },
   });
-  if (decision.isAdminRoute) {
+  if (decision.isAdminRoute || decision.isPrivatePortalRoute) {
     response.headers.set("Cache-Control", "no-store, private");
     response.headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
   } else if (noindexStaging) {

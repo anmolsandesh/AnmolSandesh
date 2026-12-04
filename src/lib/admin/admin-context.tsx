@@ -4,16 +4,14 @@ import { createContext, useCallback, useContext, useEffect, useState } from "rea
 import type { ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import {
-  INITIAL_ACTIVITY_EVENTS,
-  INITIAL_ADMIN_ARTICLES,
-  INITIAL_ADMIN_BREAKING,
   INITIAL_ADMIN_CATEGORIES,
-  INITIAL_ADMIN_EPAPERS,
-  INITIAL_ADMIN_USERS,
-  INITIAL_MEDIA_ITEMS,
   INITIAL_SITE_SETTINGS,
 } from "@/data/admin-mock";
 import { cmsFetchJson, CmsApiError } from "@/lib/admin/cms-api";
+import type {
+  AssignableAdminOption,
+  UserDirectorySummary,
+} from "@/lib/auth/users-repository";
 import type { AuthenticatedUserDTO } from "@/lib/auth/types";
 import type {
   AdminActivityEvent,
@@ -46,6 +44,8 @@ interface AdminContextValue {
   epapers: EPaperEdition[];
   breakingItems: BreakingNewsItem[];
   users: AdminUser[];
+  assignableAdmins: AssignableAdminOption[];
+  userSummary: UserDirectorySummary | null;
   activityEvents: AdminActivityEvent[];
   settings: SiteSettingsDraft;
   saveArticle: (article: NewsArticle, isNew?: boolean) => Promise<NewsArticle>;
@@ -72,8 +72,19 @@ interface AdminContextValue {
   upsertBreakingItem: (item: BreakingNewsItem, isNew?: boolean) => Promise<BreakingNewsItem>;
   toggleBreakingActive: (id: string) => Promise<BreakingNewsItem>;
   deleteBreakingItem: (id: string) => Promise<void>;
-  upsertUser: (user: AdminUser) => void;
-  toggleUserStatus: (id: string) => void;
+  upsertUser: (
+    user: {
+      id?: string;
+      name: string;
+      email: string;
+      role: AdminRole;
+      assignedAdminId?: string | null;
+      designation?: string;
+      isActive?: boolean;
+    },
+    isNew?: boolean,
+  ) => Promise<AdminUser>;
+  toggleUserStatus: (id: string) => Promise<AdminUser>;
   saveSettings: (next: SiteSettingsDraft) => Promise<SiteSettingsDraft>;
 }
 
@@ -114,19 +125,17 @@ export function AdminProvider({
   );
   const [isLoadingCms, setIsLoadingCms] = useState(false);
   const [cmsError, setCmsError] = useState<string | null>(null);
-  const [articles, setArticles] = useState<NewsArticle[]>(INITIAL_ADMIN_ARTICLES);
+  const [articles, setArticles] = useState<NewsArticle[]>([]);
   const [categories, setCategories] = useState<CategoryConfig[]>(
     INITIAL_ADMIN_CATEGORIES,
   );
-  const [mediaItems, setMediaItems] = useState<MediaItem[]>(INITIAL_MEDIA_ITEMS);
-  const [epapers, setEpapers] = useState<EPaperEdition[]>(INITIAL_ADMIN_EPAPERS);
-  const [breakingItems, setBreakingItems] = useState<BreakingNewsItem[]>(
-    INITIAL_ADMIN_BREAKING,
-  );
-  const [users, setUsers] = useState<AdminUser[]>(INITIAL_ADMIN_USERS);
-  const [activityEvents, setActivityEvents] = useState<AdminActivityEvent[]>(
-    INITIAL_ACTIVITY_EVENTS,
-  );
+  const [mediaItems, setMediaItems] = useState<MediaItem[]>([]);
+  const [epapers, setEpapers] = useState<EPaperEdition[]>([]);
+  const [breakingItems, setBreakingItems] = useState<BreakingNewsItem[]>([]);
+  const [users, setUsers] = useState<AdminUser[]>([]);
+  const [assignableAdmins, setAssignableAdmins] = useState<AssignableAdminOption[]>([]);
+  const [userSummary, setUserSummary] = useState<UserDirectorySummary | null>(null);
+  const [activityEvents, setActivityEvents] = useState<AdminActivityEvent[]>([]);
   const [settings, setSettings] = useState<SiteSettingsDraft>(INITIAL_SITE_SETTINGS);
 
   const activeRole: AdminRole = sessionUser?.role ?? "content_writer";
@@ -210,6 +219,20 @@ export function AdminProvider({
       );
     }
 
+    if (perms.has("users:manage")) {
+      results.push(
+        cmsFetchJson<{
+          users: AdminUser[];
+          summary: UserDirectorySummary;
+          assignableAdmins: AssignableAdminOption[];
+        }>("/api/users").then((data) => {
+          setUsers(data.users);
+          setUserSummary(data.summary);
+          setAssignableAdmins(data.assignableAdmins);
+        }),
+      );
+    }
+
     await Promise.all(results);
   }, []);
 
@@ -283,11 +306,15 @@ export function AdminProvider({
             categorySlug: article.categorySlug,
             subcategory: article.subcategory,
             district: article.district,
+            location: article.location,
             imageUrl: article.imageUrl,
             imageAlt: article.imageAlt,
             imageCaption: article.imageCaption,
             imageAttribution: article.imageAttribution,
             author: article.author,
+            sourceAttribution: article.sourceAttribution,
+            sourceUrl: article.sourceUrl,
+            supportingNotes: article.supportingNotes,
             seoTitle: article.seoTitle,
             seoDescription: article.seoDescription,
             tags: article.tags,
@@ -555,22 +582,60 @@ export function AdminProvider({
     setBreakingItems((prev) => prev.filter((b) => b.id !== id));
   }
 
-  function upsertUser(user: AdminUser) {
-    setUsers((prev) => {
-      const exists = prev.some((u) => u.id === user.id);
-      if (exists) return prev.map((u) => (u.id === user.id ? user : u));
-      return [user, ...prev];
-    });
+  async function upsertUser(
+    input: {
+      id?: string;
+      name: string;
+      email: string;
+      role: AdminRole;
+      assignedAdminId?: string | null;
+      designation?: string;
+      isActive?: boolean;
+    },
+    isNew = false,
+  ): Promise<AdminUser> {
+    const saved =
+      isNew || !input.id
+        ? await cmsFetchJson<AdminUser>("/api/users", {
+            method: "POST",
+            body: JSON.stringify({
+              name: input.name,
+              email: input.email,
+              role: input.role,
+              assignedAdminId: input.assignedAdminId ?? null,
+              designation: input.designation ?? "",
+            }),
+          })
+        : await cmsFetchJson<AdminUser>(
+            `/api/users/${encodeURIComponent(input.id)}`,
+            {
+              method: "PATCH",
+              body: JSON.stringify({
+                name: input.name,
+                role: input.role,
+                assignedAdminId: input.assignedAdminId ?? null,
+                designation: input.designation ?? "",
+                isActive: input.isActive,
+              }),
+            },
+          );
+
+    await refreshCmsData();
+    return saved;
   }
 
-  function toggleUserStatus(id: string) {
-    setUsers((prev) =>
-      prev.map((u) =>
-        u.id === id
-          ? { ...u, status: u.status === "active" ? "inactive" : "active" }
-          : u,
-      ),
+  async function toggleUserStatus(id: string): Promise<AdminUser> {
+    const target = users.find((u) => u.id === id);
+    const nextActive = target ? target.status !== "active" : false;
+    const updated = await cmsFetchJson<AdminUser>(
+      `/api/users/${encodeURIComponent(id)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ isActive: nextActive }),
+      },
     );
+    await refreshCmsData();
+    return updated;
   }
 
   async function saveSettings(next: SiteSettingsDraft): Promise<SiteSettingsDraft> {
@@ -598,6 +663,8 @@ export function AdminProvider({
         epapers,
         breakingItems,
         users,
+        assignableAdmins,
+        userSummary,
         activityEvents,
         settings,
         saveArticle,

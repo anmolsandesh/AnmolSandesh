@@ -132,7 +132,7 @@ test("robots.txt switches to Disallow: / on staging noindex and preserves /admin
     mutableEnv.APP_ORIGIN = "https://anmolsandesh.org";
     const prodRobots = await robots();
     assert.deepEqual(prodRobots.rules, [
-      { userAgent: "*", allow: "/", disallow: ["/admin/", "/api/"] },
+      { userAgent: "*", allow: "/", disallow: ["/admin/", "/api/", "/reporter/", "/profile"] },
     ]);
   } finally {
     mutableEnv.APP_ENV = origAppEnv;

@@ -5,6 +5,9 @@ export interface AuthenticatedUserDTO {
   name: string;
   email: string;
   designation: string | null;
+  avatarUrl?: string | null;
+  assignedAdminId?: string | null;
+  assignedAdminName?: string | null;
   role: AdminRole;
   roleLabel: string;
   roleHindiLabel: string;
@@ -34,4 +37,5 @@ export type AuthFailureCode =
   | "EMAIL_NOT_VERIFIED"
   | "UNAUTHORIZED_GOOGLE_ACCOUNT"
   | "ACCOUNT_NOT_BOOTSTRAPPED"
-  | "GOOGLE_SUBJECT_MISMATCH";
+  | "GOOGLE_SUBJECT_MISMATCH"
+  | "PUBLIC_SIGNUP_FAILED";

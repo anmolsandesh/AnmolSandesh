@@ -2,6 +2,7 @@ import {
   canTransitionArticleStatus,
   hasAnyPermission,
   hasPermission,
+  isCmsStaffRole,
 } from "@/lib/admin/permissions";
 import type { AdminPermission, AdminRole } from "@/types/admin";
 import type { ArticleWorkflowStatus } from "@/types/news";
@@ -27,6 +28,8 @@ const ADMIN_ROUTE_PERMISSIONS: Array<{
   requiredAny: AdminPermission[];
 }> = [
   { prefix: "/admin/dashboard", requiredAny: ["dashboard:view"] },
+  { prefix: "/admin/ai-newsroom", requiredAny: ["newsroom:view"] },
+  { prefix: "/admin/reporter-desk", requiredAny: ["news:review", "news:approve", "news:reject"] },
   { prefix: "/admin/news/create", requiredAny: ["news:create"] },
   { prefix: "/admin/news", requiredAny: ["news:view"] },
   { prefix: "/admin/categories", requiredAny: ["categories:manage"] },
@@ -64,7 +67,15 @@ export function canAccessAdminPath(
   user: Pick<AuthenticatedUserDTO, "role" | "permissions">,
   pathname: string,
 ): boolean {
-  if (pathname === "/admin" || pathname === "/admin/login") {
+  if (pathname === "/admin/login") {
+    return true;
+  }
+
+  if (!isCmsStaffRole(user.role)) {
+    return false;
+  }
+
+  if (pathname === "/admin") {
     return true;
   }
 
@@ -143,29 +154,70 @@ export function assertWorkflowTransitionAccess(
 /**
  * Privilege escalation prevention for user governance operations.
  */
+export interface ManageUserHierarchyOptions {
+  targetCurrentAssignedAdminId?: string | null;
+  targetNextAssignedAdminId?: string | null;
+}
+
+const ADMIN_SUBORDINATE_ROLES = new Set<AdminRole>(["reporter", "end_user"]);
+
 export function assertCanManageUserAccount(
   actor: AuthenticatedUserDTO,
   targetUserId: string,
   targetCurrentRole: AdminRole,
   targetNextRole: AdminRole,
   targetNextActive: boolean,
+  hierarchy: ManageUserHierarchyOptions = {},
 ): void {
   requirePermission(actor, "users:manage");
 
-  if (
-    actor.role !== "super_admin" &&
-    (targetCurrentRole === "super_admin" || targetNextRole === "super_admin")
-  ) {
-    throw new AuthorizationError(
-      "केवल Super Admin ही किसी Super Admin खाते का प्रबंधन कर सकता है।",
-      "PRIVILEGE_ESCALATION_BLOCKED",
-    );
+  if (actor.role !== "super_admin") {
+    if (
+      !ADMIN_SUBORDINATE_ROLES.has(targetCurrentRole) ||
+      !ADMIN_SUBORDINATE_ROLES.has(targetNextRole)
+    ) {
+      throw new AuthorizationError(
+        "Admin केवल अधीनस्थ Reporter और End User खातों का प्रबंधन कर सकता है। Master Admin / Admin / संपादकीय भूमिकाओं में बदलाव केवल Master Admin कर सकता है।",
+        "PRIVILEGE_ESCALATION_BLOCKED",
+      );
+    }
+
+    if (
+      hierarchy.targetCurrentAssignedAdminId &&
+      hierarchy.targetCurrentAssignedAdminId !== actor.id
+    ) {
+      throw new AuthorizationError(
+        "आप केवल अपने अधीन (assigned) Reporter और End User खातों का प्रबंधन कर सकते हैं।",
+        "OUTSIDE_ADMIN_SCOPE",
+      );
+    }
+
+    if (
+      hierarchy.targetNextAssignedAdminId &&
+      hierarchy.targetNextAssignedAdminId !== actor.id
+    ) {
+      throw new AuthorizationError(
+        "केवल Master Admin किसी उपयोगकर्ता को किसी अन्य Admin के अधीन आवंटित कर सकता है।",
+        "PRIVILEGE_ESCALATION_BLOCKED",
+      );
+    }
   }
 
   if (actor.id === targetUserId && !targetNextActive) {
     throw new AuthorizationError(
       "आप अपने स्वयं के सक्रिय खाते को निष्क्रिय नहीं कर सकते।",
       "CANNOT_DEACTIVATE_SELF",
+    );
+  }
+
+  if (
+    actor.id === targetUserId &&
+    actor.role === "super_admin" &&
+    targetNextRole !== "super_admin"
+  ) {
+    throw new AuthorizationError(
+      "आप स्वयं की Master Admin भूमिका नहीं हटा सकते।",
+      "PRIVILEGE_ESCALATION_BLOCKED",
     );
   }
 }

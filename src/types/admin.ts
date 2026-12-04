@@ -14,7 +14,8 @@ export type AdminRole =
   | "sub_editor"
   | "reporter"
   | "content_writer"
-  | "epaper_manager";
+  | "epaper_manager"
+  | "end_user";
 
 export type AdminPermission =
   | "dashboard:view"
@@ -50,6 +51,13 @@ export interface AdminUser {
   role: AdminRole;
   status: "active" | "inactive";
   department: string;
+  assignedAdminId?: string | null;
+  assignedAdminName?: string | null;
+  avatarUrl?: string | null;
+  googleLinked?: boolean;
+  emailVerifiedAt?: string | null;
+  createdAt?: string;
+  lastLoginAt?: string | null;
   lastActiveLabel: string;
   isDemo: boolean;
 }
