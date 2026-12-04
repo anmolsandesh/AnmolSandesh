@@ -203,11 +203,21 @@ export default function AiNewsroomPage() {
       headers: { "Content-Type": "application/json" },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
-    const json = await res.json();
-    if (!res.ok || !json.ok) {
-      throw new Error(json.error?.message ?? "अनुरोध विफल रहा।");
+    const text = await res.text();
+    let json: Record<string, unknown>;
+    try {
+      json = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      throw new Error(
+        `सर्वर या प्रॉक्सी से अमान्य प्रतिक्रिया प्राप्त हुई (HTTP ${res.status})।`,
+      );
     }
-    return json.data;
+    if (!res.ok || !json.ok) {
+      const errObj = json.error as { message?: string } | undefined;
+      throw new Error(errObj?.message ?? `अनुरोध विफल रहा (HTTP ${res.status})।`);
+    }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return json.data as any;
   }
 
   const tabs: Array<{ id: NewsroomTab; label: string; show: boolean }> = [
@@ -1086,29 +1096,6 @@ export default function AiNewsroomPage() {
                               <>
                                 <button
                                   type="button"
-                                  disabled={busyAction === `ai-edit-${art.id}`}
-                                  onClick={() =>
-                                    runAction(`ai-edit-${art.id}`, async () => {
-                                      const data = await apiJson(
-                                        `/api/newsroom/articles/${art.id}/prepare-draft`,
-                                        "POST",
-                                        {
-                                          targetCategoryId: chosenCat,
-                                          mode: "ai_rewrite",
-                                        },
-                                      );
-                                      await refreshCmsData();
-                                      router.push(data.redirectUrl);
-                                    })
-                                  }
-                                  className="rounded-lg bg-[#e30900] px-3 py-1.5 text-xs font-bold text-white cursor-pointer disabled:opacity-60"
-                                >
-                                  {busyAction === `ai-edit-${art.id}`
-                                    ? "रीराइट कर खोल रहा है..."
-                                    : "AI रीराइट कर संपादक में खोलें →"}
-                                </button>
-                                <button
-                                  type="button"
                                   disabled={busyAction === `man-edit-${art.id}`}
                                   onClick={() =>
                                     runAction(`man-edit-${art.id}`, async () => {
@@ -1124,36 +1111,37 @@ export default function AiNewsroomPage() {
                                       router.push(data.redirectUrl);
                                     })
                                   }
-                                  className="rounded-lg border border-[#0c306a] px-3 py-1.5 text-xs font-bold text-[#0c306a] hover:bg-[#eef4ff] cursor-pointer disabled:opacity-60"
+                                  className="rounded-lg bg-[#0c306a] px-3.5 py-1.5 text-xs font-bold text-white hover:opacity-95 cursor-pointer disabled:opacity-60"
                                 >
                                   {busyAction === `man-edit-${art.id}`
-                                    ? "ड्राफ्ट खुल रहा है..."
-                                    : "ड्राफ्ट में खोलें →"}
+                                    ? "संपादक खुल रहा है..."
+                                    : "इस खबर को संपादित करें"}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busyAction === `pub-edit-${art.id}`}
+                                  onClick={() =>
+                                    runAction(`pub-edit-${art.id}`, async () => {
+                                      const data = await apiJson(
+                                        `/api/newsroom/articles/${art.id}/prepare-draft`,
+                                        "POST",
+                                        {
+                                          targetCategoryId: chosenCat,
+                                          mode: "manual_draft",
+                                        },
+                                      );
+                                      await refreshCmsData();
+                                      router.push(`${data.redirectUrl}?intent=publish`);
+                                    })
+                                  }
+                                  className="rounded-lg bg-[#e30900] px-3.5 py-1.5 text-xs font-bold text-white hover:opacity-95 cursor-pointer disabled:opacity-60"
+                                >
+                                  {busyAction === `pub-edit-${art.id}`
+                                    ? "प्रकाशन हेतु खुल रहा है..."
+                                    : "इस खबर को पब्लिश करें"}
                                 </button>
                               </>
                             )}
-                            <button
-                              type="button"
-                              disabled={busyAction === `gen-${art.id}`}
-                              onClick={() =>
-                                runAction(`gen-${art.id}`, async () => {
-                                  const data = await apiJson("/api/newsroom/jobs", "POST", {
-                                    importedArticleId: art.id,
-                                    targetCategoryId: chosenCat,
-                                  });
-                                  setNotice({
-                                    type: data.job.status === "completed" ? "success" : "error",
-                                    text:
-                                      data.job.status === "completed"
-                                        ? "AI हिंदी लेख सफलतापूर्वक जनरेट हो गया! 'संपादकीय समीक्षा' टैब देखें।"
-                                        : `AI जॉब स्थिति: ${data.job.status} — ${data.job.errorMessage ?? ""}`,
-                                  });
-                                })
-                              }
-                              className="rounded-lg bg-[#0c306a] px-3 py-1.5 text-xs font-bold text-white cursor-pointer"
-                            >
-                              {busyAction === `gen-${art.id}` ? "जनरेट हो रहा है..." : "AI लेख बनाएं"}
-                            </button>
                           </>
                         )}
 
@@ -1481,7 +1469,15 @@ export default function AiNewsroomPage() {
             </div>
 
             <p className="text-xs text-muted">
-              सुरक्षा नियम: API कुंजियाँ (जैसे <code>GEMINI_API_KEY</code>, <code>OPENAI_API_KEY</code>, <code>ANTHROPIC_API_KEY</code>) केवल सर्वर पर्यावरण चर (Environment Variables) में सुरक्षित रहती हैं।
+              सुरक्षा नियम: API कुंजियाँ (जैसे <code>GEMINI_API_KEY</code>) सर्वर पर्यावरण चर तथा{" "}
+              {hasPermission(currentRole, "api_pool:manage") ? (
+                <Link href="/admin/api-manager" className="font-bold text-[#0c306a] underline">
+                  Master Admin API Pool Manager
+                </Link>
+              ) : (
+                "Master Admin API Pool Manager"
+              )}{" "}
+              में AES-256 एन्क्रिप्शन के साथ सुरक्षित रहती हैं।
             </p>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

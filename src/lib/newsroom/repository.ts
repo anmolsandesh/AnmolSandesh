@@ -39,10 +39,11 @@ import type {
 } from "@/types/newsroom";
 import {
   DEFAULT_GEMINI_MODEL,
-  generateHindiNewsWithProvider,
+  generateHindiNewsWithApiPool,
   hasConfiguredAiEnvKey,
   normalizeGeminiModelName,
 } from "./ai-generator";
+import { resolveApiPoolService } from "./api-pool";
 import {
   extractArticleContentFromUrl,
   extractMetaImageFromHtml,
@@ -910,6 +911,7 @@ export class DrizzleNewsroomRepository {
   }
 
   async getAiProviderConfig(): Promise<AiProviderConfigDTO> {
+    const pool = resolveApiPoolService();
     const [row] = await this.db
       .select()
       .from(aiProviderConfigs)
@@ -920,6 +922,7 @@ export class DrizzleNewsroomRepository {
       const provider: AiProviderType =
         (process.env.AI_PROVIDER as AiProviderType) || "gemini";
       const rawModel = process.env.AI_MODEL || DEFAULT_GEMINI_MODEL;
+      const hasPoolKey = await pool.hasAnyAvailableKey(provider).catch(() => false);
       return {
         id: "default",
         provider,
@@ -931,11 +934,12 @@ export class DrizzleNewsroomRepository {
         editorialInstructions:
           "अनमोल संदेश पाठकों के लिए तथ्यात्मक, निष्पक्ष और सहज हिंदी पत्रकारिता शैली में मौलिक रूप से लिखें। किसी बाहरी चैनल का नाम न लिखें।",
         isActive: true,
-        hasConfiguredEnvKey: hasConfiguredAiEnvKey(provider),
+        hasConfiguredEnvKey: hasConfiguredAiEnvKey(provider) || hasPoolKey,
         updatedAt: new Date().toISOString(),
       };
     }
 
+    const hasPoolKey = await pool.hasAnyAvailableKey(row.provider).catch(() => false);
     return {
       id: row.id,
       provider: row.provider,
@@ -948,7 +952,7 @@ export class DrizzleNewsroomRepository {
       maxTokens: row.maxTokens,
       editorialInstructions: row.editorialInstructions,
       isActive: row.isActive,
-      hasConfiguredEnvKey: hasConfiguredAiEnvKey(row.provider),
+      hasConfiguredEnvKey: hasConfiguredAiEnvKey(row.provider) || hasPoolKey,
       updatedAt: row.updatedAt.toISOString(),
     };
   }
@@ -1172,8 +1176,10 @@ export class DrizzleNewsroomRepository {
         imp.extractedText || imp.originalDescription || imp.originalTitle;
 
       const config = await this.getAiProviderConfig();
-      const output = await generateHindiNewsWithProvider(
-        {
+      const pool = resolveApiPoolService();
+      const poolKeys = await pool.selectRuntimeKeys(job.provider);
+      const { output } = await generateHindiNewsWithApiPool({
+        input: {
           originalTitle: imp.originalTitle,
           extractedContent: contentForAi,
           sourceUrl: imp.originalUrl,
@@ -1184,14 +1190,17 @@ export class DrizzleNewsroomRepository {
           targetCategoryName: cat.nameHi,
           editorialInstructions: job.editorialInstructions,
         },
-        {
+        config: {
           provider: job.provider,
           modelName: job.modelName,
           baseUrl: config.baseUrl,
           temperature: config.temperature,
           maxTokens: config.maxTokens,
         },
-      );
+        keys: poolKeys,
+        onSuccess: (keyId) => pool.recordKeySuccess(keyId),
+        onFailure: (keyId, status, msg) => pool.recordKeyFailure(keyId, status, msg),
+      });
 
       const [revRow] = await this.db
         .select({ maxRev: sql<number>`COALESCE(MAX(${aiGenerationResults.revisionNumber}), 0)` })
@@ -1586,6 +1595,33 @@ export class DrizzleNewsroomRepository {
           cmsArticleId: cmsRow.id,
           workflowStatus: cmsRow.workflowStatus === "submitted" ? "submitted" : "draft",
           redirectUrl: `/admin/news/${cmsRow.id}/edit`,
+          reusedExisting: true,
+        };
+      }
+    }
+
+    if (input.mode === "manual_draft" && imp.originalUrl) {
+      const [existingSourceArticle] = await this.db
+        .select({
+          id: articles.id,
+          workflowStatus: articles.workflowStatus,
+        })
+        .from(articleSources)
+        .innerJoin(articles, eq(articleSources.articleId, articles.id))
+        .where(
+          and(
+            eq(articleSources.sourceUrl, imp.originalUrl),
+            isNull(articles.deletedAt),
+          ),
+        )
+        .orderBy(desc(articles.createdAt))
+        .limit(1);
+      if (existingSourceArticle) {
+        return {
+          cmsArticleId: existingSourceArticle.id,
+          workflowStatus:
+            existingSourceArticle.workflowStatus === "submitted" ? "submitted" : "draft",
+          redirectUrl: `/admin/news/${existingSourceArticle.id}/edit`,
           reusedExisting: true,
         };
       }

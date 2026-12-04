@@ -21,6 +21,7 @@ const ADMIN_NAV_ITEMS: NavItem[] = [
   { label: "डैशबोर्ड (Dashboard)", href: "/admin/dashboard", requiredPermissions: ["dashboard:view"] },
   { label: "रिपोर्टर डेस्क / संपादकीय समीक्षा", href: "/admin/reporter-desk", requiredPermissions: ["news:review", "news:approve", "news:reject"] },
   { label: "AI न्यूज़रूम (RSS + AI)", href: "/admin/ai-newsroom", requiredPermissions: ["newsroom:view"] },
+  { label: "API Manager (एपीआई पूल)", href: "/admin/api-manager", requiredPermissions: ["api_pool:manage"] },
   { label: "समाचार प्रबंधन (News)", href: "/admin/news", requiredPermissions: ["news:view"] },
   { label: "नया समाचार लिखें", href: "/admin/news/create", requiredPermissions: ["news:create"] },
   { label: "श्रेणियाँ (Categories)", href: "/admin/categories", requiredPermissions: ["categories:manage"] },
@@ -51,6 +52,7 @@ function getBreadcrumbs(pathname: string): Array<{ label: string; href?: string 
     users: "उपयोगकर्ता प्रबंधन",
     activity: "गतिविधि लॉग",
     settings: "सेटिंग्स",
+    "api-manager": "API Manager",
     login: "लॉगिन",
   };
 

@@ -16,6 +16,7 @@ import {
 import { NewsCard } from "@/components/news/NewsCard";
 import { AdSlot } from "@/components/news/AdSlot";
 import { ArticleActions } from "@/components/news/ArticleActions";
+import { ArticleSocialEmbeds } from "@/components/news/ArticleSocialEmbeds";
 
 interface ArticlePageProps {
   params: Promise<{ slug: string }>;
@@ -233,46 +234,103 @@ async function ArticleContent({ params }: ArticlePageProps) {
             </figcaption>
           </figure>
 
-          {/* 10. Article Body with Hindi Typography */}
+          {/* 10. Article Body with Inline Multi-Photo Columns & Social Media Feeds */}
           <div className="mt-6 space-y-5 text-base sm:text-lg leading-8 text-foreground">
             <p className="font-semibold text-foreground/95 border-l-4 border-accent pl-4 py-0.5">
               {article.summary}
             </p>
-            {article.content.map((para, index) => (
-              <p key={index} className="text-pretty">
-                {para}
-              </p>
-            ))}
+            {(() => {
+              const extras = article.additionalImages ?? [];
+              const paras = article.content;
+              const inlineSlots = new Map<number, string[]>();
+              let bottomExtras: string[] = [];
+
+              if (extras.length > 0) {
+                if (paras.length >= 4) {
+                  const splitPoint = Math.ceil(extras.length / 2);
+                  const afterFirst = Math.min(1, paras.length - 1);
+                  const afterSecond = Math.min(3, paras.length - 1);
+                  inlineSlots.set(afterFirst, extras.slice(0, splitPoint));
+                  if (afterSecond > afterFirst && extras.length > splitPoint) {
+                    inlineSlots.set(afterSecond, extras.slice(splitPoint));
+                  } else {
+                    bottomExtras = extras.slice(splitPoint);
+                  }
+                } else if (paras.length >= 2) {
+                  inlineSlots.set(0, extras);
+                } else {
+                  bottomExtras = extras;
+                }
+              }
+
+              return (
+                <>
+                  {paras.map((para, index) => {
+                    const slotPhotos = inlineSlots.get(index) ?? [];
+                    return (
+                      <div key={index} className="space-y-5">
+                        <p className="text-pretty">{para}</p>
+                        {slotPhotos.length > 0 && (
+                          <div
+                            className={`grid gap-4 my-2 ${
+                              slotPhotos.length === 1
+                                ? "grid-cols-1"
+                                : slotPhotos.length === 2
+                                  ? "grid-cols-1 sm:grid-cols-2"
+                                  : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3"
+                            }`}
+                          >
+                            {slotPhotos.map((imgSrc, pIdx) => (
+                              <figure
+                                key={`${imgSrc}-${index}-${pIdx}`}
+                                className="rounded-xl overflow-hidden border border-border bg-surface"
+                              >
+                                <div className="aspect-video w-full">
+                                  <Image
+                                    src={imgSrc}
+                                    alt={`${article.title} — चित्र ${pIdx + 1}`}
+                                    width={640}
+                                    height={360}
+                                    className="w-full h-full object-cover"
+                                  />
+                                </div>
+                              </figure>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  {bottomExtras.length > 0 && (
+                    <section
+                      aria-label="समाचार से जुड़े अतिरिक्त चित्र"
+                      className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-4"
+                    >
+                      {bottomExtras.map((imgSrc, idx) => (
+                        <figure
+                          key={`${imgSrc}-bottom-${idx}`}
+                          className="rounded-xl overflow-hidden border border-border bg-surface"
+                        >
+                          <div className="aspect-video w-full">
+                            <Image
+                              src={imgSrc}
+                              alt={`${article.title} — चित्र ${idx + 1}`}
+                              width={640}
+                              height={360}
+                              className="w-full h-full object-cover"
+                            />
+                          </div>
+                        </figure>
+                      ))}
+                    </section>
+                  )}
+                </>
+              );
+            })()}
           </div>
 
-          {article.additionalImages && article.additionalImages.length > 0 && (
-            <section
-              aria-label="समाचार से जुड़े अतिरिक्त चित्र"
-              className="mt-6 space-y-3"
-            >
-              <h2 className="font-serif text-base font-bold text-foreground">
-                संबंधित चित्र गैलरी
-              </h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {article.additionalImages.map((imgSrc, idx) => (
-                  <figure
-                    key={`${imgSrc}-${idx}`}
-                    className="rounded-xl overflow-hidden border border-border bg-surface"
-                  >
-                    <div className="aspect-video w-full">
-                      <Image
-                        src={imgSrc}
-                        alt={`${article.title} — चित्र ${idx + 1}`}
-                        width={640}
-                        height={360}
-                        className="w-full h-full object-cover"
-                      />
-                    </div>
-                  </figure>
-                ))}
-              </div>
-            </section>
-          )}
+          <ArticleSocialEmbeds embeds={article.socialEmbeds ?? []} />
 
           {/* 16. Inline Article Advertisement Placement */}
           <div className="mt-8">

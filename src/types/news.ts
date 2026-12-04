@@ -1,5 +1,20 @@
 export type NewsSourceType = "sample" | "editorial" | "rss" | "ai";
 
+export type SocialEmbedPlatform =
+  | "youtube"
+  | "x"
+  | "instagram"
+  | "facebook"
+  | "whatsapp"
+  | "telegram"
+  | "other";
+
+export interface SocialEmbedItem {
+  platform: SocialEmbedPlatform;
+  url: string;
+  caption?: string;
+}
+
 export type ArticleWorkflowStatus =
   | "draft"
   | "submitted"
@@ -27,6 +42,7 @@ export interface NewsArticle {
   imageCaption?: string;
   imageAttribution?: string;
   additionalImages?: string[];
+  socialEmbeds?: SocialEmbedItem[];
   publishedAt: string;
   createdAt?: string;
   updatedAt?: string;

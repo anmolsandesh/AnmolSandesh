@@ -133,6 +133,14 @@ export default function AdminDashboardPage() {
         </div>
 
         <div className="flex flex-wrap gap-2">
+          {hasPermission(activeRole, "api_pool:manage") && (
+            <Link
+              href="/admin/api-manager"
+              className="min-h-[38px] inline-flex items-center rounded-lg bg-[#0c306a] px-4 py-2 text-xs font-bold text-white hover:opacity-95"
+            >
+              🔑 API Manager (एपीआई पूल)
+            </Link>
+          )}
           {canAccessDesk && (
             <Link
               href="/admin/reporter-desk"
@@ -235,6 +243,11 @@ export default function AdminDashboardPage() {
             {hasPermission(activeRole, "newsroom:view") && (
               <Link href="/admin/ai-newsroom" className="rounded-lg border border-border bg-background px-3.5 py-2.5 hover:border-accent hover:text-accent">
                 🤖 AI न्यूज़रूम (RSS + AI)
+              </Link>
+            )}
+            {hasPermission(activeRole, "api_pool:manage") && (
+              <Link href="/admin/api-manager" className="rounded-lg border border-[#cddefc] bg-[#eef4ff] px-3.5 py-2.5 text-[#0c306a] hover:border-[#0c306a]">
+                🔑 API Manager (Gemini पूल व सोशल APIs)
               </Link>
             )}
             {hasPermission(activeRole, "breaking:manage") && (

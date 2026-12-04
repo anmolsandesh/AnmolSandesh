@@ -1,7 +1,8 @@
 import { ApiDomainError, apiOk, handleApiFailure } from "@/lib/api/response";
 import { hasPermission } from "@/lib/admin/permissions";
-import { generateHindiNewsWithProvider } from "@/lib/newsroom/ai-generator";
+import { generateHindiNewsWithApiPool } from "@/lib/newsroom/ai-generator";
 import { parseJsonBody, requireNewsroomActor } from "@/lib/newsroom/api-auth";
+import { resolveApiPoolService } from "@/lib/newsroom/api-pool";
 import { resolveNewsroomRepository } from "@/lib/newsroom/repository";
 
 export async function POST(request: Request) {
@@ -58,17 +59,20 @@ export async function POST(request: Request) {
 
     const repo = resolveNewsroomRepository();
     const config = await repo.getAiProviderConfig();
-    if (!config.hasConfiguredEnvKey) {
+    const pool = resolveApiPoolService();
+    const poolKeys = await pool.selectRuntimeKeys(config.provider);
+
+    if (poolKeys.length === 0) {
       throw new ApiDomainError(
         503,
         "AI_NOT_CONFIGURED",
-        `प्रदाता '${config.provider}' के लिए सर्वर API कुंजी कॉन्फ़िगर नहीं है।`,
+        `प्रदाता '${config.provider}' के लिए API Pool Manager या सर्वर env में कोई सक्रिय कुंजी कॉन्फ़िगर नहीं है।`,
       );
     }
 
     try {
-      const rewritten = await generateHindiNewsWithProvider(
-        {
+      const { output: rewritten, usedKeyLabel } = await generateHindiNewsWithApiPool({
+        input: {
           originalTitle: title || combinedText.slice(0, 120),
           extractedContent: combinedText || title,
           sourceUrl,
@@ -80,16 +84,19 @@ export async function POST(request: Request) {
           editorialInstructions:
             editorialInstructions ?? config.editorialInstructions,
         },
-        {
+        config: {
           provider: config.provider,
           modelName: config.modelName,
           baseUrl: config.baseUrl,
           temperature: config.temperature,
           maxTokens: config.maxTokens,
         },
-      );
+        keys: poolKeys,
+        onSuccess: (keyId) => pool.recordKeySuccess(keyId),
+        onFailure: (keyId, status, msg) => pool.recordKeyFailure(keyId, status, msg),
+      });
 
-      return apiOk({ rewritten });
+      return apiOk({ rewritten, usedKeyLabel });
     } catch (aiErr) {
       throw new ApiDomainError(
         422,

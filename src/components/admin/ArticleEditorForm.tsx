@@ -13,8 +13,13 @@ import {
 } from "@/lib/admin/permissions";
 import { ArticleStatusBadge } from "@/components/admin/StatusBadge";
 import { ArticleMediaSection } from "@/components/admin/ArticleMediaSection";
+import { ArticleSocialEmbeds } from "@/components/news/ArticleSocialEmbeds";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
-import type { ArticleWorkflowStatus, NewsArticle } from "@/types/news";
+import {
+  buildChatGptCopyPrompt,
+  parseStructuredArticlePaste,
+} from "@/lib/newsroom/smart-paste-parser";
+import type { ArticleWorkflowStatus, NewsArticle, SocialEmbedItem } from "@/types/news";
 
 interface ArticleEditorFormProps {
   mode: "create" | "edit";
@@ -157,6 +162,9 @@ function ArticleEditorInner({
   const [additionalImages, setAdditionalImages] = useState<string[]>(
     existing?.additionalImages ?? [],
   );
+  const [socialEmbeds, setSocialEmbeds] = useState<SocialEmbedItem[]>(
+    existing?.socialEmbeds ?? [],
+  );
   const [imageAlt, setImageAlt] = useState(existing?.imageAlt ?? "");
   const [imageCaption, setImageCaption] = useState(existing?.imageCaption ?? "");
   const [imageAttribution, setImageAttribution] = useState(
@@ -182,6 +190,9 @@ function ArticleEditorInner({
   const [saving, setSaving] = useState(false);
   const [rewritingAi, setRewritingAi] = useState(false);
   const [rewriteInstructions, setRewriteInstructions] = useState("");
+  const [showSmartPaste, setShowSmartPaste] = useState(false);
+  const [smartPasteInput, setSmartPasteInput] = useState("");
+  const [copiedScriptNotice, setCopiedScriptNotice] = useState(false);
   const [formError, setFormError] = useState("");
   const [dialogAction, setDialogAction] = useState<{
     targetStatus: ArticleWorkflowStatus;
@@ -221,11 +232,34 @@ function ArticleEditorInner({
           editorialInstructions: rewriteInstructions.trim() || undefined,
         }),
       });
-      const json = await res.json();
-      if (!res.ok || !json.ok) {
-        throw new Error(json.error?.message ?? "AI रीराइट विफल रहा।");
+      const rawText = await res.text();
+      let json: Record<string, unknown>;
+      try {
+        json = JSON.parse(rawText) as Record<string, unknown>;
+      } catch {
+        throw new Error(
+          `सर्वर या प्रॉक्सी समय-सीमा समाप्त हुई (HTTP ${res.status})। कृपया पुनः प्रयास करें या नीचे ChatGPT स्मार्ट पेस्ट का उपयोग करें।`,
+        );
       }
-      const r = json.data.rewritten;
+      if (!res.ok || !json.ok) {
+        const errObj = json.error as { message?: string } | undefined;
+        throw new Error(errObj?.message ?? `AI रीराइट विफल रहा (HTTP ${res.status})।`);
+      }
+      const dataObj = json.data as {
+        rewritten: {
+          hindiHeadline: string;
+          hindiSubheadline: string;
+          shortSummary: string;
+          fullArticleBlocks: string[];
+          seoTitle: string;
+          seoDescription: string;
+          suggestedTags: string[];
+          suggestedLocation: string | null;
+          imageCaption: string;
+        };
+        usedKeyLabel?: string;
+      };
+      const r = dataObj.rewritten;
       setTitle(r.hindiHeadline);
       setSubheadline(r.hindiSubheadline);
       setSummary(r.shortSummary);
@@ -247,7 +281,7 @@ function ArticleEditorInner({
         setAuthor("अनमोल संदेश डेस्क");
       }
       setSaveNotice(
-        "अनमोल संदेश शैली में नया शीर्षक, उप-शीर्षक, सारांश, लेख व टैग तैयार हैं! कृपया जाँचें और सहेजें या प्रकाशित करें।",
+        `अनमोल संदेश शैली में नया लेख तैयार (${dataObj.usedKeyLabel ?? "Gemini API Pool"})! कृपया जाँचें और सहेजें या प्रकाशित करें।`,
       );
     } catch (err: unknown) {
       setFormError(
@@ -256,6 +290,48 @@ function ArticleEditorInner({
     } finally {
       setRewritingAi(false);
     }
+  }
+
+  function handleCopyChatGptScript() {
+    const prompt = buildChatGptCopyPrompt({
+      title,
+      summary,
+      bodyText,
+      supportingNotes,
+      categoryName: activeCategoryObj?.name ?? categorySlug,
+    });
+    void navigator.clipboard.writeText(prompt);
+    setCopiedScriptNotice(true);
+    setTimeout(() => setCopiedScriptNotice(false), 3000);
+  }
+
+  function handleApplySmartPaste() {
+    setFormError("");
+    setSaveNotice("");
+    const parsed = parseStructuredArticlePaste(smartPasteInput);
+    if (!parsed.title && parsed.bodyParagraphs.length === 0) {
+      setFormError("कृपया पहले ChatGPT से कॉपी किया गया पूरा लेख नीचे बॉक्स में पेस्ट करें।");
+      return;
+    }
+    if (parsed.title) setTitle(parsed.title);
+    if (parsed.subheadline) setSubheadline(parsed.subheadline);
+    if (parsed.summary) setSummary(parsed.summary);
+    if (parsed.bodyParagraphs.length > 0) {
+      setBodyText(parsed.bodyParagraphs.join("\n\n"));
+    }
+    if (parsed.tags.length > 0) setTagsText(parsed.tags.join(", "));
+    if (parsed.location) setLocation(parsed.location);
+    if (parsed.seoTitle) setSeoTitle(parsed.seoTitle);
+    if (parsed.seoDescription) setSeoDescription(parsed.seoDescription);
+    setSourceAttribution("");
+    setImageAttribution("");
+    if (!author.trim()) {
+      setAuthor("अनमोल संदेश डेस्क");
+    }
+    setShowSmartPaste(false);
+    setSaveNotice(
+      "स्मार्ट पेस्ट सफल! शीर्षक, उपशीर्षक, सारांश, पूर्ण लेख और टैग सभी कॉलम में भर दिए गए हैं।",
+    );
   }
 
   async function persistWithStatus(nextStatus: ArticleWorkflowStatus, feedback?: string) {
@@ -300,6 +376,7 @@ function ArticleEditorInner({
       imageCaption: imageCaption.trim() || undefined,
       imageAttribution: imageAttribution.trim() || undefined,
       additionalImages: cleanedAdditionalImages.length > 0 ? cleanedAdditionalImages : [],
+      socialEmbeds,
       publishedAt: publishedAt ? `${publishedAt}:00+05:30` : new Date().toISOString(),
       updatedAt: existing ? new Date().toISOString() : undefined,
       publishedTimeLabel: existing?.publishedTimeLabel ?? "अभी सहेजा गया",
@@ -432,6 +509,17 @@ function ArticleEditorInner({
               <p key={i}>{p}</p>
             ))}
           </div>
+          {additionalImages.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+              {additionalImages.map((src, i) => (
+                <div key={`${src}-${i}`} className="aspect-video rounded-xl overflow-hidden border border-border">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={src} alt={`अतिरिक्त चित्र ${i + 1}`} className="w-full h-full object-cover" />
+                </div>
+              ))}
+            </div>
+          )}
+          <ArticleSocialEmbeds embeds={socialEmbeds} />
         </article>
       ) : (
         <form
@@ -448,20 +536,29 @@ function ArticleEditorInner({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <p className="text-xs font-bold text-[#0c306a]">
-                      अनमोल संदेश AI रीराइट सहायक
+                      अनमोल संदेश AI रीराइट सहायक (API Pool युक्त)
                     </p>
                     <p className="text-[11px] text-muted">
-                      मौजूदा सामग्री/स्रोत नोट्स को अनमोल संदेश के संपादकीय मानकों और हिंदी प्रारूप में पुनः लिखें।
+                      मौजूदा सामग्री को सक्रिय Gemini API पूल से अनमोल संदेश के हिंदी प्रारूप में पुनः लिखें।
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    disabled={rewritingAi || saving}
-                    onClick={() => void handleAiRewriteForPlatform()}
-                    className="rounded-lg bg-[#0c306a] px-3.5 py-1.5 text-xs font-bold text-white hover:opacity-95 disabled:opacity-60 cursor-pointer"
-                  >
-                    {rewritingAi ? "AI रीराइट कर रहा है..." : "AI से रीराइट करें"}
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowSmartPaste((prev) => !prev)}
+                      className="rounded-lg border border-[#0c306a] bg-white px-3 py-1.5 text-xs font-bold text-[#0c306a] hover:bg-[#eef4ff] cursor-pointer"
+                    >
+                      {showSmartPaste ? "स्मार्ट पेस्ट बंद करें" : "📋 ChatGPT स्मार्ट पेस्ट"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={rewritingAi || saving}
+                      onClick={() => void handleAiRewriteForPlatform()}
+                      className="rounded-lg bg-[#0c306a] px-3.5 py-1.5 text-xs font-bold text-white hover:opacity-95 disabled:opacity-60 cursor-pointer"
+                    >
+                      {rewritingAi ? "AI रीराइट कर रहा है..." : "AI से रीराइट करें"}
+                    </button>
+                  </div>
                 </div>
                 <input
                   type="text"
@@ -470,6 +567,44 @@ function ArticleEditorInner({
                   placeholder="वैकल्पिक निर्देश (जैसे: स्थानीय पाठकों के लिए सरल बिंदुओं में लिखें)"
                   className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground"
                 />
+
+                {showSmartPaste && (
+                  <div className="rounded-xl border border-[#cddefc] bg-white p-3 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-bold text-[#0c306a]">
+                        एक-क्लिक ChatGPT / स्मार्ट सिंगल-पेस्ट आयात
+                      </p>
+                      <button
+                        type="button"
+                        onClick={handleCopyChatGptScript}
+                        className="rounded-lg border border-[#0c306a] bg-[#eef4ff] px-3 py-1 text-[11px] font-bold text-[#0c306a] cursor-pointer"
+                      >
+                        {copiedScriptNotice
+                          ? "रॉ स्क्रिप्ट व प्रॉम्प्ट कॉपी हुआ ✓"
+                          : "1. रॉ स्क्रिप्ट + ChatGPT प्रॉम्प्ट कॉपी करें"}
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-muted">
+                      ChatGPT से मिला पूरा उत्तर (शीर्षक, उपशीर्षक, सारांश, पूर्ण लेख, टैग्स सहित) एक साथ यहाँ पेस्ट करें और &ldquo;सभी कॉलम में भरें&rdquo; दबाएँ।
+                    </p>
+                    <textarea
+                      rows={6}
+                      value={smartPasteInput}
+                      onChange={(e) => setSmartPasteInput(e.target.value)}
+                      placeholder={"शीर्षक: ...\nउपशीर्षक: ...\nसारांश: ...\nलेख:\nपहला अनुच्छेद...\n\nदूसरा अनुच्छेद...\nटैग्स: ..."}
+                      className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground leading-relaxed"
+                    />
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={handleApplySmartPaste}
+                        className="rounded-lg bg-[#e30900] px-4 py-1.5 text-xs font-bold text-white cursor-pointer"
+                      >
+                        2. सभी कॉलम में भरें (Auto-Fill) →
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -545,6 +680,8 @@ function ArticleEditorInner({
               onChangeImageAttribution={setImageAttribution}
               additionalImages={additionalImages}
               onChangeAdditionalImages={setAdditionalImages}
+              socialEmbeds={socialEmbeds}
+              onChangeSocialEmbeds={setSocialEmbeds}
               mediaItems={mediaItems}
               onUploadMedia={uploadMediaFile}
             />

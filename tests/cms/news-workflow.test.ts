@@ -494,6 +494,17 @@ test("PATCH /api/news/[id] updates additionalImages gallery and sourceAttributio
           "https://anmolsandesh.org/uploads/gallery-1.jpg",
           "https://anmolsandesh.org/uploads/gallery-2.png",
         ],
+        socialEmbeds: [
+          {
+            platform: "youtube",
+            url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            caption: "आधिकारिक वीडियो रिपोर्ट",
+          },
+          {
+            platform: "x",
+            url: "https://x.com/anmolsandesh/status/123456",
+          },
+        ],
         sourceAttribution: "",
       }),
     }),
@@ -502,11 +513,17 @@ test("PATCH /api/news/[id] updates additionalImages gallery and sourceAttributio
   );
   assert.equal(patchRes.status, 200);
   const updated = ((await patchRes.json()) as {
-    data: { additionalImages?: string[]; sourceAttribution?: string };
+    data: {
+      additionalImages?: string[];
+      socialEmbeds?: Array<{ platform: string; url: string; caption?: string }>;
+      sourceAttribution?: string;
+    };
   }).data;
   assert.deepEqual(updated.additionalImages, [
     "https://anmolsandesh.org/uploads/gallery-1.jpg",
     "https://anmolsandesh.org/uploads/gallery-2.png",
   ]);
+  assert.equal(updated.socialEmbeds?.length, 2);
+  assert.equal(updated.socialEmbeds?.[0].platform, "youtube");
   assert.equal(updated.sourceAttribution, "");
 });

@@ -1,4 +1,10 @@
-import type { ArticleWorkflowStatus, EPaperStatus, NewsSourceType } from "@/types/news";
+import type {
+  ArticleWorkflowStatus,
+  EPaperStatus,
+  NewsSourceType,
+  SocialEmbedItem,
+  SocialEmbedPlatform,
+} from "@/types/news";
 
 export interface ValidationIssue {
   field: string;
@@ -116,6 +122,61 @@ export function parseNewsListQuery(searchParams: URLSearchParams) {
   };
 }
 
+const SOCIAL_EMBED_PLATFORMS = new Set<SocialEmbedPlatform>([
+  "youtube",
+  "x",
+  "instagram",
+  "facebook",
+  "whatsapp",
+  "telegram",
+  "other",
+]);
+
+function inferSocialPlatform(urlStr: string): SocialEmbedPlatform {
+  try {
+    const host = new URL(urlStr).hostname.toLowerCase();
+    if (host.includes("youtube.com") || host.includes("youtu.be")) return "youtube";
+    if (host.includes("twitter.com") || host === "x.com" || host.endsWith(".x.com")) return "x";
+    if (host.includes("instagram.com")) return "instagram";
+    if (host.includes("facebook.com") || host.includes("fb.watch")) return "facebook";
+    if (host.includes("whatsapp.com") || host.includes("wa.me")) return "whatsapp";
+    if (host.includes("t.me") || host.includes("telegram.me")) return "telegram";
+    return "other";
+  } catch {
+    return "other";
+  }
+}
+
+export function sanitizeSocialEmbeds(raw: unknown): SocialEmbedItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SocialEmbedItem[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    const rawUrl = typeof obj.url === "string" ? obj.url.trim() : "";
+    if (!rawUrl || rawUrl.length > 500) continue;
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") continue;
+    } catch {
+      continue;
+    }
+    const rawPlatform =
+      typeof obj.platform === "string" ? (obj.platform.trim() as SocialEmbedPlatform) : undefined;
+    const platform =
+      rawPlatform && SOCIAL_EMBED_PLATFORMS.has(rawPlatform)
+        ? rawPlatform
+        : inferSocialPlatform(rawUrl);
+    const caption =
+      typeof obj.caption === "string" && obj.caption.trim()
+        ? obj.caption.trim().slice(0, 220)
+        : undefined;
+    out.push({ platform, url: rawUrl, caption });
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
 export interface ValidatedNewsCreateInput {
   title: string;
   slug?: string;
@@ -131,6 +192,7 @@ export interface ValidatedNewsCreateInput {
   imageCaption?: string;
   imageAttribution?: string;
   additionalImages?: string[];
+  socialEmbeds?: SocialEmbedItem[];
   author?: string;
   sourceAttribution?: string;
   sourceUrl?: string;
@@ -243,6 +305,9 @@ export function validateNewsCreatePayload(
         typeof b.imageAttribution === "string" ? b.imageAttribution.trim() || undefined : undefined,
       additionalImages: Array.isArray(b.additionalImages)
         ? b.additionalImages.filter((u): u is string => isValidSafeUrlOrPath(u))
+        : undefined,
+      socialEmbeds: Array.isArray(b.socialEmbeds)
+        ? sanitizeSocialEmbeds(b.socialEmbeds)
         : undefined,
       author: typeof b.author === "string" ? b.author.trim() || undefined : undefined,
       sourceAttribution:
@@ -369,6 +434,9 @@ export function validateNewsPatchPayload(
       .filter((u): u is string => isValidSafeUrlOrPath(u))
       .map((u) => u.trim())
       .slice(0, 12);
+  }
+  if (Array.isArray(b.socialEmbeds)) {
+    out.socialEmbeds = sanitizeSocialEmbeds(b.socialEmbeds);
   }
   if (Array.isArray(b.tags)) {
     out.tags = b.tags

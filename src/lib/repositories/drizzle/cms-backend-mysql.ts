@@ -10,6 +10,7 @@ import {
   isNull,
   like,
   lte,
+  notLike,
   or,
   sql,
   type SQL,
@@ -51,6 +52,8 @@ import type {
   EPaperEdition,
   EPaperPage,
   NewsArticle,
+  SocialEmbedItem,
+  SocialEmbedPlatform,
 } from "@/types/news";
 import type {
   ActorContext,
@@ -180,7 +183,22 @@ export function createDrizzleCmsBackend(db: AppDatabase): CmsBackend {
 
     const catById = new Map(catRows.map((c) => [c.id, c]));
     const subById = new Map(subRows.map((s) => [s.id, s]));
-    const sourceByArticleId = new Map(sourceRows.map((s) => [s.articleId, s]));
+    const sourceByArticleId = new Map<string, (typeof sourceRows)[number]>();
+    const socialEmbedsByArticleId = new Map<string, SocialEmbedItem[]>();
+    for (const s of sourceRows) {
+      if (s.sourceName.startsWith("social_embed:") && s.sourceUrl) {
+        const platform = s.sourceName.slice("social_embed:".length) as SocialEmbedPlatform;
+        const list = socialEmbedsByArticleId.get(s.articleId) ?? [];
+        list.push({
+          platform: platform || "other",
+          url: s.sourceUrl,
+          caption: s.attributionText ?? undefined,
+        });
+        socialEmbedsByArticleId.set(s.articleId, list);
+      } else if (!sourceByArticleId.has(s.articleId)) {
+        sourceByArticleId.set(s.articleId, s);
+      }
+    }
     const userById = new Map(userRows.map((u) => [u.id, u]));
     const authorByArticleId = new Map<string, string>();
     for (const a of authorRows) {
@@ -233,6 +251,7 @@ export function createDrizzleCmsBackend(db: AppDatabase): CmsBackend {
         imageCaption: row.featuredImageCaption ?? undefined,
         imageAttribution: row.featuredImageAttribution ?? undefined,
         additionalImages: galleryByArticleId.get(row.id),
+        socialEmbeds: socialEmbedsByArticleId.get(row.id),
         publishedAt: pubDate.toISOString(),
         createdAt: row.createdAt.toISOString(),
         updatedAt: row.updatedAt.toISOString(),
@@ -593,6 +612,19 @@ export function createDrizzleCmsBackend(db: AppDatabase): CmsBackend {
           }
         }
 
+        if (input.socialEmbeds && input.socialEmbeds.length > 0) {
+          for (const emb of input.socialEmbeds) {
+            await tx.insert(articleSources).values({
+              id: crypto.randomUUID(),
+              articleId,
+              sourceName: `social_embed:${emb.platform}`.slice(0, 160),
+              sourceType: input.sourceType,
+              sourceUrl: emb.url.slice(0, 500),
+              attributionText: emb.caption ? emb.caption.slice(0, 255) : null,
+            });
+          }
+        }
+
         await writeAuditTx(tx, {
           actor,
           action: "news.created",
@@ -703,7 +735,14 @@ export function createDrizzleCmsBackend(db: AppDatabase): CmsBackend {
         });
 
         if ("sourceUrl" in patch || "sourceAttribution" in patch) {
-          await tx.delete(articleSources).where(eq(articleSources.articleId, id));
+          await tx
+            .delete(articleSources)
+            .where(
+              and(
+                eq(articleSources.articleId, id),
+                notLike(articleSources.sourceName, "social_embed:%"),
+              ),
+            );
           if (patch.sourceUrl || patch.sourceAttribution) {
             await tx.insert(articleSources).values({
               id: crypto.randomUUID(),
@@ -712,6 +751,27 @@ export function createDrizzleCmsBackend(db: AppDatabase): CmsBackend {
               sourceType: existing.sourceType,
               sourceUrl: patch.sourceUrl ?? null,
               attributionText: patch.sourceAttribution ?? null,
+            });
+          }
+        }
+
+        if ("socialEmbeds" in patch && Array.isArray(patch.socialEmbeds)) {
+          await tx
+            .delete(articleSources)
+            .where(
+              and(
+                eq(articleSources.articleId, id),
+                like(articleSources.sourceName, "social_embed:%"),
+              ),
+            );
+          for (const emb of patch.socialEmbeds) {
+            await tx.insert(articleSources).values({
+              id: crypto.randomUUID(),
+              articleId: id,
+              sourceName: `social_embed:${emb.platform}`.slice(0, 160),
+              sourceType: existing.sourceType,
+              sourceUrl: emb.url.slice(0, 500),
+              attributionText: emb.caption ? emb.caption.slice(0, 255) : null,
             });
           }
         }

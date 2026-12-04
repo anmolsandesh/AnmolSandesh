@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { MediaItem } from "@/types/admin";
+import type { SocialEmbedItem, SocialEmbedPlatform } from "@/types/news";
 
 type ThumbnailTemplate =
   | "photo_overlay"
@@ -22,6 +23,8 @@ interface ArticleMediaSectionProps {
   onChangeImageAttribution: (val: string) => void;
   additionalImages: string[];
   onChangeAdditionalImages: (urls: string[]) => void;
+  socialEmbeds: SocialEmbedItem[];
+  onChangeSocialEmbeds: (embeds: SocialEmbedItem[]) => void;
   mediaItems: MediaItem[];
   onUploadMedia: (
     file: File,
@@ -71,6 +74,8 @@ export function ArticleMediaSection({
   onChangeImageAttribution,
   additionalImages,
   onChangeAdditionalImages,
+  socialEmbeds,
+  onChangeSocialEmbeds,
   mediaItems,
   onUploadMedia,
 }: ArticleMediaSectionProps) {
@@ -81,6 +86,9 @@ export function ArticleMediaSection({
   const [mediaNotice, setMediaNotice] = useState<string | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [extraUrlInput, setExtraUrlInput] = useState("");
+  const [embedPlatform, setEmbedPlatform] = useState<SocialEmbedPlatform>("youtube");
+  const [embedUrlInput, setEmbedUrlInput] = useState("");
+  const [embedCaptionInput, setEmbedCaptionInput] = useState("");
   const [showMediaPicker, setShowMediaPicker] = useState(false);
 
   // Thumbnail Maker state
@@ -783,10 +791,10 @@ export function ArticleMediaSection({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-bold text-foreground">
-              खबर में अतिरिक्त फोटो ({additionalImages.length})
+              लेख के बीच अतिरिक्त फोटो — कॉलम/ब्लॉक ({additionalImages.length})
             </h3>
             <p className="text-xs text-muted">
-              लेख के अंदर दिखाने के लिए अतिरिक्त समाचार फोटो अपलोड करें या जोड़ें।
+              यहाँ जोड़ी गई 2–3 या अधिक फोटो लेख के अनुच्छेदों के बीच स्वचालित रूप से कॉलम-बाय-कॉलम प्रदर्शित होंगी।
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -897,6 +905,97 @@ export function ArticleMediaSection({
                     </button>
                   </div>
                 </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Social Media Feeds / Post Embeds */}
+      <div className="rounded-2xl border border-border bg-background/60 p-4 space-y-3">
+        <div>
+          <h3 className="text-sm font-bold text-foreground">
+            सोशल मीडिया फ़ीड व वीडियो जोड़ें ({socialEmbeds.length})
+          </h3>
+          <p className="text-xs text-muted">
+            YouTube वीडियो/Shorts, X (Twitter), Instagram, Facebook, WhatsApp या Telegram पोस्ट लिंक जोड़ें — यह लेख के अंदर दिखेगा।
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+          <select
+            aria-label="सोशल मीडिया प्लेटफ़ॉर्म"
+            value={embedPlatform}
+            onChange={(e) => setEmbedPlatform(e.target.value as SocialEmbedPlatform)}
+            className="sm:col-span-3 rounded-lg border border-border bg-white px-2.5 py-1.5 text-xs font-semibold"
+          >
+            <option value="youtube">YouTube वीडियो / Shorts</option>
+            <option value="x">X (Twitter) पोस्ट</option>
+            <option value="instagram">Instagram पोस्ट / रील</option>
+            <option value="facebook">Facebook पोस्ट / वीडियो</option>
+            <option value="whatsapp">WhatsApp चैनल अपडेट</option>
+            <option value="telegram">Telegram फ़ीड</option>
+            <option value="other">अन्य फ़ीड लिंक</option>
+          </select>
+          <input
+            type="url"
+            value={embedUrlInput}
+            onChange={(e) => setEmbedUrlInput(e.target.value)}
+            placeholder="https://youtube.com/... या https://x.com/..."
+            className="sm:col-span-5 rounded-lg border border-border bg-white px-3 py-1.5 text-xs"
+          />
+          <input
+            type="text"
+            value={embedCaptionInput}
+            onChange={(e) => setEmbedCaptionInput(e.target.value)}
+            placeholder="कैप्शन / शीर्षक (वैकल्पिक)"
+            className="sm:col-span-3 rounded-lg border border-border bg-white px-3 py-1.5 text-xs"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              const url = embedUrlInput.trim();
+              if (!url) return;
+              onChangeSocialEmbeds([
+                ...socialEmbeds,
+                {
+                  platform: embedPlatform,
+                  url,
+                  caption: embedCaptionInput.trim() || undefined,
+                },
+              ]);
+              setEmbedUrlInput("");
+              setEmbedCaptionInput("");
+            }}
+            className="sm:col-span-1 rounded-lg bg-[#0c306a] px-2.5 py-1.5 text-xs font-bold text-white cursor-pointer"
+          >
+            + जोड़ें
+          </button>
+        </div>
+
+        {socialEmbeds.length > 0 && (
+          <div className="space-y-2 pt-1">
+            {socialEmbeds.map((emb, idx) => (
+              <div
+                key={`${emb.url}-${idx}`}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-white px-3 py-2 text-xs"
+              >
+                <div className="min-w-0">
+                  <span className="inline-block rounded bg-[#eef4ff] text-[#0c306a] px-2 py-0.5 font-bold uppercase mr-2">
+                    {emb.platform}
+                  </span>
+                  {emb.caption && <strong className="mr-2">{emb.caption}</strong>}
+                  <span className="text-muted break-all">{emb.url}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeSocialEmbeds(socialEmbeds.filter((_, i) => i !== idx))
+                  }
+                  className="rounded border border-red-300 px-2 py-0.5 text-xs font-bold text-[#e30900] cursor-pointer"
+                >
+                  हटाएं
+                </button>
               </div>
             ))}
           </div>

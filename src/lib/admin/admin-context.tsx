@@ -312,6 +312,7 @@ export function AdminProvider({
             imageCaption: article.imageCaption,
             imageAttribution: article.imageAttribution,
             additionalImages: article.additionalImages ?? [],
+            socialEmbeds: article.socialEmbeds ?? [],
             author: article.author,
             sourceAttribution: article.sourceAttribution,
             sourceUrl: article.sourceUrl,

@@ -42,7 +42,8 @@ export type AdminPermission =
   | "newsroom:sources"
   | "newsroom:fetch"
   | "newsroom:generate"
-  | "newsroom:ai_settings";
+  | "newsroom:ai_settings"
+  | "api_pool:manage";
 
 export interface AdminUser {
   id: string;

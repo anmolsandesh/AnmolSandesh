@@ -14,6 +14,7 @@ import type {
   EPaperStatus,
   NewsArticle,
   NewsSourceType,
+  SocialEmbedItem,
 } from "@/types/news";
 
 export interface ActorContext {
@@ -75,6 +76,7 @@ export interface NewsCreateParams {
   imageCaption?: string;
   imageAttribution?: string;
   additionalImages?: string[];
+  socialEmbeds?: SocialEmbedItem[];
   author: string;
   sourceAttribution?: string;
   sourceUrl?: string;

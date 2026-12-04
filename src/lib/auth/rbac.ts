@@ -40,6 +40,7 @@ const ADMIN_ROUTE_PERMISSIONS: Array<{
   { prefix: "/admin/users", requiredAny: ["users:manage"] },
   { prefix: "/admin/activity", requiredAny: ["activity:view"] },
   { prefix: "/admin/settings", requiredAny: ["settings:manage"] },
+  { prefix: "/admin/api-manager", requiredAny: ["api_pool:manage"] },
 ];
 
 export function userHasPermission(

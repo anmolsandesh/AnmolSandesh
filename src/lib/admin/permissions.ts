@@ -99,6 +99,7 @@ export const ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
     "newsroom:fetch",
     "newsroom:generate",
     "newsroom:ai_settings",
+    "api_pool:manage",
   ],
   administrator: [
     "dashboard:view",
