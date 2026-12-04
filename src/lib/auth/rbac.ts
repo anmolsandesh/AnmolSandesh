@@ -30,6 +30,7 @@ const ADMIN_ROUTE_PERMISSIONS: Array<{
   { prefix: "/admin/dashboard", requiredAny: ["dashboard:view"] },
   { prefix: "/admin/ai-newsroom", requiredAny: ["newsroom:view"] },
   { prefix: "/admin/reporter-desk", requiredAny: ["news:review", "news:approve", "news:reject"] },
+  { prefix: "/admin/reporters", requiredAny: ["users:manage"] },
   { prefix: "/admin/news/create", requiredAny: ["news:create"] },
   { prefix: "/admin/news", requiredAny: ["news:view"] },
   { prefix: "/admin/categories", requiredAny: ["categories:manage"] },

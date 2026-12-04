@@ -13,7 +13,7 @@ import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
 import type { ArticleWorkflowStatus } from "@/types/news";
 
 export default function AdminNewsListPage() {
-  const { activeRole, articles, categories, transitionArticleStatus } = useAdmin();
+  const { activeRole, articles, categories, transitionArticleStatus, deleteArticle } = useAdmin();
 
   const [searchTerm, setSearchTerm] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("all");
@@ -21,6 +21,7 @@ export default function AdminNewsListPage() {
   const [authorFilter, setAuthorFilter] = useState("all");
   const [dateFilter, setDateFilter] = useState("");
   const [archiveTargetId, setArchiveTargetId] = useState<string | null>(null);
+  const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -235,9 +236,19 @@ export default function AdminNewsListPage() {
                             type="button"
                             disabled={busyId === article.id}
                             onClick={() => setArchiveTargetId(article.id)}
-                            className="rounded border border-red-300 px-2.5 py-1 text-red-700 hover:bg-red-50 disabled:opacity-50 cursor-pointer"
+                            className="rounded border border-amber-400 px-2.5 py-1 text-amber-800 hover:bg-amber-50 disabled:opacity-50 cursor-pointer"
                           >
                             {busyId === article.id ? "..." : "आर्काइव"}
+                          </button>
+                        )}
+                        {hasPermission(activeRole, "news:archive") && (
+                          <button
+                            type="button"
+                            disabled={busyId === article.id}
+                            onClick={() => setDeleteTargetId(article.id)}
+                            className="rounded border border-red-400 bg-red-50 px-2.5 py-1 font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50 cursor-pointer"
+                          >
+                            हटाएं
                           </button>
                         )}
                       </div>
@@ -292,6 +303,31 @@ export default function AdminNewsListPage() {
             }
           }
           setArchiveTargetId(null);
+        }}
+      />
+      <ConfirmDialog
+        open={Boolean(deleteTargetId)}
+        title="लेख हटाएं (Delete)"
+        description="क्या आप इस समाचार लेख को हटाना चाहते हैं? हटाए जाने के बाद यह समाचार वेबसाइट और प्रबंधन सूची से हट जाएगा।"
+        destructive
+        onCancel={() => setDeleteTargetId(null)}
+        onConfirm={async () => {
+          if (deleteTargetId) {
+            setBusyId(deleteTargetId);
+            setActionMessage(null);
+            try {
+              await deleteArticle(deleteTargetId);
+              setActionMessage({ type: "ok", text: "समाचार लेख सफलतापूर्वक हटाया गया।" });
+            } catch (err: unknown) {
+              setActionMessage({
+                type: "err",
+                text: err instanceof Error ? err.message : "लेख हटाने में त्रुटि हुई।",
+              });
+            } finally {
+              setBusyId(null);
+            }
+          }
+          setDeleteTargetId(null);
         }}
       />
     </div>

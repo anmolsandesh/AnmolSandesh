@@ -52,7 +52,8 @@ const FIELD_LABEL_PATTERNS: Array<{ key: FieldKey; regex: RegExp }> = [
   },
   {
     key: "tags",
-    regex: /^(?:\d+[.)]\s*)?(?:suggested\s*tags|tags|keywords|टैग्स|टैग|कीवर्ड्स)\s*[:：\-—]\s*(.*)$/i,
+    regex:
+      /^(?:\d+[.)]\s*)?(?:suggested\s*tags|hash\s*tags|hashtags|tags|keywords|हैशटैग्स|हैशटैग|टैग्स|टैग|कीवर्ड्स)\s*[:：\-—]\s*(.*)$/i,
   },
   {
     key: "location",
@@ -79,17 +80,40 @@ function cleanInlineMarkdown(text: string): string {
 }
 
 function splitTags(raw: string): string[] {
-  return raw
-    .replace(/^\[|\]$/g, "")
-    .split(/[,،|#\n]+/)
-    .map((t) => cleanInlineMarkdown(t))
+  const cleaned = raw.replace(/^\[|\]$/g, "").trim();
+  if (!cleaned) return [];
+  const hasSeparator = /[,،|\n]/.test(cleaned);
+  const parts = hasSeparator
+    ? cleaned.split(/[,،|\n]+/)
+    : cleaned.includes("#")
+      ? cleaned.split(/\s+/)
+      : [cleaned];
+  return parts
+    .map((t) => cleanInlineMarkdown(t).replace(/^#+/, "").trim())
     .filter((t) => t.length >= 2)
-    .slice(0, 15);
+    .slice(0, 20);
 }
 
 /**
- * Detects an unlabeled trailing double-spaced tag paragraph emitted by ChatGPT
- * (e.g. "मध्य प्रदेश हाई कोर्ट, सातवां वेतनमान, 7th Pay Scale, ...").
+ * Removes trailing external source URL lines ("Read more: https://...", bare https://...)
+ * before parsing tags/body so third-party website links never leak into published copy.
+ */
+function stripTrailingExternalUrlLines(paragraphs: string[]): string[] {
+  const out = [...paragraphs];
+  while (out.length > 0) {
+    const tail = out[out.length - 1].trim();
+    if (/^(?:source|स्रोत|read\s*more|लिंक)\s*[:：]?\s*https?:\/\/\S+$/i.test(tail) || /^https?:\/\/\S+$/i.test(tail)) {
+      out.pop();
+      continue;
+    }
+    break;
+  }
+  return out;
+}
+
+/**
+ * Detects an unlabeled trailing double-spaced tag or hashtag paragraph
+ * (e.g. "मध्य प्रदेश हाई कोर्ट, 7th Pay Scale, ..." OR "#इंदौर #PETC #मध्यप्रदेश").
  */
 function extractTrailingTagParagraph(paragraphs: string[]): {
   bodyWithoutTrailingTags: string[];
@@ -101,6 +125,15 @@ function extractTrailingTagParagraph(paragraphs: string[]): {
   const last = paragraphs[paragraphs.length - 1].trim();
   if (!last || /[।?!]$/.test(last)) {
     return { bodyWithoutTrailingTags: paragraphs, extractedTags: [] };
+  }
+  // Handle space/comma-separated #hashtags block
+  const hashtagMatches = last.match(/#[\p{L}\p{M}\p{N}_-]+/gu) ?? [];
+  if (hashtagMatches.length >= 2 && last.replace(/#[\p{L}\p{M}\p{N}_-]+/gu, "").replace(/[,،|\s]/g, "").length <= 12) {
+    const tags = hashtagMatches.map((h) => h.slice(1).replace(/_/g, " ").trim()).filter(Boolean).slice(0, 20);
+    return {
+      bodyWithoutTrailingTags: paragraphs.slice(0, -1),
+      extractedTags: tags,
+    };
   }
   // Ignore multi-sentence prose blocks
   if (last.includes("। ") || /\.\s+[A-Z\u0900-\u097F]/.test(last)) {
@@ -207,17 +240,18 @@ export function parseStructuredArticlePaste(rawText: string): ParsedSmartPasteAr
       )
       .filter(Boolean);
 
-    const rawEffectiveBody =
+    const cleanedBodyInput = stripTrailingExternalUrlLines(
       bodyParagraphs.length > 0
         ? bodyParagraphs
         : summaryText
           ? [summaryText]
-          : [];
+          : [],
+    );
     const parsedExplicitTags = splitTags(buckets.tags.join(", "));
     const trailingCheck =
       parsedExplicitTags.length === 0
-        ? extractTrailingTagParagraph(rawEffectiveBody)
-        : { bodyWithoutTrailingTags: rawEffectiveBody, extractedTags: [] };
+        ? extractTrailingTagParagraph(cleanedBodyInput)
+        : { bodyWithoutTrailingTags: cleanedBodyInput, extractedTags: [] };
     const effectiveBody = trailingCheck.bodyWithoutTrailingTags;
     const effectiveSummary =
       summaryText || effectiveBody[0] || title;
@@ -256,7 +290,9 @@ export function parseStructuredArticlePaste(rawText: string): ParsedSmartPasteAr
     };
   }
 
-  const trailingPositional = extractTrailingTagParagraph(rawNonEmptyLines);
+  const trailingPositional = extractTrailingTagParagraph(
+    stripTrailingExternalUrlLines(rawNonEmptyLines),
+  );
   const nonEmptyLines = trailingPositional.bodyWithoutTrailingTags;
   const title = nonEmptyLines[0].slice(0, 255);
   let cursor = 1;
@@ -324,6 +360,6 @@ export function buildChatGptCopyPrompt(params: {
     "टैग्स: <कौमा से अलग 4-5 हिंदी टैग्स>",
     "",
     "--- कच्ची स्क्रिप्ट ---",
-    rawScript,
+    rawScript.replace(/https?:\/\/\S+/gi, "").trim(),
   ].join("\n");
 }

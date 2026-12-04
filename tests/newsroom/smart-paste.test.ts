@@ -86,3 +86,26 @@ test("Smart Paste extracts trailing double-spaced comma-separated tags cleanly o
     "इंदौर हाई कोर्ट",
   ]);
 });
+
+test("Smart Paste extracts trailing space-separated #hashtags and strips external read-more URLs", () => {
+  const pasted = [
+    "शीर्षक: इंदौर में युवाओं के लिए नया प्रशिक्षण केंद्र प्रारंभ",
+    "उपशीर्षक: आधुनिक सुविधाओं से लैस भवन का भूमिपूजन संपन्न",
+    "सारांश: शहर के विद्यार्थियों को प्रतियोगी परीक्षाओं की तैयारी हेतु नया संभागीय केंद्र मिल गया है।",
+    "पूर्ण समाचार विवरण:",
+    "नए प्रशिक्षण केंद्र में डिजिटल लाइब्रेरी और मार्गदर्शन कक्षाएं संचालित की जाएंगी।",
+    "",
+    "प्रदेश सरकार द्वारा छात्रवृत्ति व आवास सहायता योजनाओं का लाभ भी विद्यार्थियों को दिया जाएगा।",
+    "",
+    "#इंदौर_समाचार #PETC #मध्यप्रदेश #शिक्षा",
+    "https://www.naidunia.com/madhya-pradesh/some-external-story-1234",
+  ].join("\n");
+
+  const parsed = parseStructuredArticlePaste(pasted);
+  assert.equal(parsed.bodyParagraphs.length, 2);
+  assert.equal(
+    parsed.bodyParagraphs.some((p) => p.includes("naidunia.com") || p.includes("#PETC")),
+    false,
+  );
+  assert.deepEqual(parsed.tags, ["इंदौर समाचार", "PETC", "मध्यप्रदेश", "शिक्षा"]);
+});

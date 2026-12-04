@@ -229,7 +229,7 @@ export default function AdminReporterDeskPage() {
         <div className="flex flex-wrap gap-2">
           {hasPermission(activeRole, "users:manage") && (
             <Link
-              href="/admin/users?role=reporter"
+              href="/admin/reporters"
               className="min-h-[38px] inline-flex items-center rounded-lg bg-[#0c306a] px-4 py-2 text-xs font-bold text-white hover:opacity-95"
             >
               👥 रिपोर्टर प्रबंधन व असाइन करें →

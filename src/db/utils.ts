@@ -22,7 +22,7 @@ export function toSafeSlug(input: string, fallbackPrefix = "item"): string {
     .trim()
     .toLowerCase()
     .replace(/\s+/g, "-")
-    .replace(/[^\p{L}\p{N}-]+/gu, "-")
+    .replace(/[^\p{L}\p{M}\p{N}-]+/gu, "-")
     .replace(/-+/g, "-")
     .replace(/^-|-$/g, "");
 

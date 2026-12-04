@@ -195,7 +195,7 @@ export function createDrizzleCmsBackend(db: AppDatabase): CmsBackend {
           caption: s.attributionText ?? undefined,
         });
         socialEmbedsByArticleId.set(s.articleId, list);
-      } else if (!sourceByArticleId.has(s.articleId)) {
+      } else if (!s.sourceName.startsWith("imported_ref:") && !sourceByArticleId.has(s.articleId)) {
         sourceByArticleId.set(s.articleId, s);
       }
     }
@@ -588,12 +588,18 @@ export function createDrizzleCmsBackend(db: AppDatabase): CmsBackend {
         });
 
         for (const tagLabel of input.tags) {
-          const slug = toSafeSlug(tagLabel, "tag");
-          const tagId = stableUuid(`tag:${slug}`);
-          await tx
-            .insert(tags)
-            .values({ id: tagId, slug, name: tagLabel })
-            .onDuplicateKeyUpdate({ set: { name: sql`VALUES(name)` } });
+          const trimmedTag = tagLabel.trim().replace(/^#+/, "").slice(0, 120);
+          if (!trimmedTag) continue;
+          const slug = toSafeSlug(trimmedTag, "tag");
+          const [existingTag] = await tx
+            .select({ id: tags.id })
+            .from(tags)
+            .where(eq(tags.slug, slug))
+            .limit(1);
+          const tagId = existingTag?.id ?? stableUuid(`tag:${slug}`);
+          if (!existingTag) {
+            await tx.insert(tags).values({ id: tagId, slug, name: trimmedTag });
+          }
           await tx
             .insert(articleTags)
             .values({ articleId, tagId })
@@ -741,6 +747,7 @@ export function createDrizzleCmsBackend(db: AppDatabase): CmsBackend {
               and(
                 eq(articleSources.articleId, id),
                 notLike(articleSources.sourceName, "social_embed:%"),
+                notLike(articleSources.sourceName, "imported_ref:%"),
               ),
             );
           if (patch.sourceUrl || patch.sourceAttribution) {
@@ -798,14 +805,18 @@ export function createDrizzleCmsBackend(db: AppDatabase): CmsBackend {
         if (Array.isArray(patch.tags)) {
           await tx.delete(articleTags).where(eq(articleTags.articleId, id));
           for (const tagLabel of patch.tags) {
-            const trimmedTag = tagLabel.trim();
+            const trimmedTag = tagLabel.trim().replace(/^#+/, "").slice(0, 120);
             if (!trimmedTag) continue;
             const slug = toSafeSlug(trimmedTag, "tag");
-            const tagId = stableUuid(`tag:${slug}`);
-            await tx
-              .insert(tags)
-              .values({ id: tagId, slug, name: trimmedTag })
-              .onDuplicateKeyUpdate({ set: { name: sql`VALUES(name)` } });
+            const [existingTag] = await tx
+              .select({ id: tags.id })
+              .from(tags)
+              .where(eq(tags.slug, slug))
+              .limit(1);
+            const tagId = existingTag?.id ?? stableUuid(`tag:${slug}`);
+            if (!existingTag) {
+              await tx.insert(tags).values({ id: tagId, slug, name: trimmedTag });
+            }
             await tx
               .insert(articleTags)
               .values({ articleId: id, tagId })

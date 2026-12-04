@@ -51,6 +51,7 @@ import {
 import { detectDuplicatesForArticle } from "./duplicate-detector";
 import { parseRssOrAtomFeed } from "./rss-parser";
 import { computeNextRetryDate, isSourceDueForFetch } from "./scheduler";
+import { mirrorRemoteImageToLocalStorage } from "@/lib/storage/mirror-image";
 import { assertSafeRemoteUrl, safeFetchText } from "./ssrf";
 import { normalizeArticleUrl, normalizeHeadline, sha256Hex } from "./url-normalizer";
 import {
@@ -1396,13 +1397,20 @@ export class DrizzleNewsroomRepository {
           maxBytes: 1024 * 1024,
         });
         if (imgPage.status >= 200 && imgPage.status < 400 && imgPage.text) {
-          extractedThumbnailUrl = extractMetaImageFromHtml(
+          const remoteOg = extractMetaImageFromHtml(
             imgPage.text,
             imgPage.finalUrl,
           );
+          if (remoteOg) {
+            const mirrored = await mirrorRemoteImageToLocalStorage({
+              remoteUrl: remoteOg,
+              altText: result.hindiHeadline,
+            });
+            extractedThumbnailUrl = mirrored?.publicUrl ?? null;
+          }
         }
       } catch {
-        // Fallback smoothly without thumbnail preview
+        // Keep Anmol Sandesh default fallback without leaking external hotlink URLs
       }
     }
 
@@ -1432,7 +1440,7 @@ export class DrizzleNewsroomRepository {
         sourceType: "ai",
         readTimeMinutes,
         location: result.suggestedLocation,
-        supportingNotes: `संदर्भ लिंक (आंतरिक): ${result.originalSourceUrl}`,
+        supportingNotes: null,
         seoTitle: result.seoTitle,
         seoDescription: result.seoDescription,
         createdBy: actorUserId,
@@ -1449,12 +1457,18 @@ export class DrizzleNewsroomRepository {
       });
 
       for (const tagLabel of resultTags) {
-        const slug = toSafeSlug(tagLabel, "tag");
-        const tagId = stableUuid(`tag:${slug}`);
-        await tx
-          .insert(tags)
-          .values({ id: tagId, slug, name: tagLabel })
-          .onDuplicateKeyUpdate({ set: { name: sql`VALUES(name)` } });
+        const trimmedTag = tagLabel.trim().replace(/^#+/, "").slice(0, 120);
+        if (!trimmedTag) continue;
+        const slug = toSafeSlug(trimmedTag, "tag");
+        const [existingTag] = await tx
+          .select({ id: tags.id })
+          .from(tags)
+          .where(eq(tags.slug, slug))
+          .limit(1);
+        const tagId = existingTag?.id ?? stableUuid(`tag:${slug}`);
+        if (!existingTag) {
+          await tx.insert(tags).values({ id: tagId, slug, name: trimmedTag });
+        }
         await tx
           .insert(articleTags)
           .values({ articleId: cmsArticleId, tagId })
@@ -1464,9 +1478,9 @@ export class DrizzleNewsroomRepository {
       await tx.insert(articleSources).values({
         id: crypto.randomUUID(),
         articleId: cmsArticleId,
-        sourceName: "अनमोल संदेश संपादकीय संदर्भ",
+        sourceName: `imported_ref:${result.importedArticleId}`.slice(0, 160),
         sourceType: "ai",
-        sourceUrl: result.originalSourceUrl,
+        sourceUrl: null,
         attributionText: null,
       });
 
@@ -1600,7 +1614,7 @@ export class DrizzleNewsroomRepository {
       }
     }
 
-    if (input.mode === "manual_draft" && imp.originalUrl) {
+    if (input.mode === "manual_draft") {
       const [existingSourceArticle] = await this.db
         .select({
           id: articles.id,
@@ -1610,7 +1624,10 @@ export class DrizzleNewsroomRepository {
         .innerJoin(articles, eq(articleSources.articleId, articles.id))
         .where(
           and(
-            eq(articleSources.sourceUrl, imp.originalUrl),
+            or(
+              eq(articleSources.sourceName, `imported_ref:${imp.id}`),
+              eq(articleSources.sourceUrl, imp.originalUrl),
+            ),
             isNull(articles.deletedAt),
           ),
         )
@@ -1724,13 +1741,20 @@ export class DrizzleNewsroomRepository {
           maxBytes: 1024 * 1024,
         });
         if (imgPage.status >= 200 && imgPage.status < 400 && imgPage.text) {
-          extractedThumbnailUrl = extractMetaImageFromHtml(
+          const remoteOg = extractMetaImageFromHtml(
             imgPage.text,
             imgPage.finalUrl,
           );
+          if (remoteOg) {
+            const mirrored = await mirrorRemoteImageToLocalStorage({
+              remoteUrl: remoteOg,
+              altText: title,
+            });
+            extractedThumbnailUrl = mirrored?.publicUrl ?? null;
+          }
         }
       } catch {
-        // Fallback smoothly without thumbnail preview
+        // Fallback smoothly without external hotlink URLs
       }
     }
 
@@ -1746,7 +1770,7 @@ export class DrizzleNewsroomRepository {
         featuredImageUrl: extractedThumbnailUrl,
         featuredImageAlt: title,
         featuredImageAttribution: null,
-        supportingNotes: `मूल शीर्षक: ${imp.originalTitle}\nमूल लिंक (आंतरिक संदर्भ): ${imp.originalUrl}`,
+        supportingNotes: `मूल शीर्षक: ${imp.originalTitle}`,
         workflowStatus: "draft",
         sourceType: "rss",
         readTimeMinutes,
@@ -1768,9 +1792,9 @@ export class DrizzleNewsroomRepository {
       await tx.insert(articleSources).values({
         id: crypto.randomUUID(),
         articleId: cmsArticleId,
-        sourceName: "अनमोल संदेश संपादकीय संदर्भ",
+        sourceName: `imported_ref:${imp.id}`.slice(0, 160),
         sourceType: "rss",
-        sourceUrl: imp.originalUrl,
+        sourceUrl: null,
         attributionText: null,
       });
 

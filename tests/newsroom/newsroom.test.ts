@@ -393,17 +393,17 @@ test("7-role RBAC matrix enforces least-privilege permissions for AI Newsroom", 
   }
 });
 
-test("Gemini model normalization upgrades legacy models to Gemini 3.8 Flash", () => {
-  assert.equal(DEFAULT_GEMINI_MODEL, "gemini-3.8-flash");
-  assert.equal(normalizeGeminiModelName(null), "gemini-3.8-flash");
-  assert.equal(normalizeGeminiModelName("gemini-2.5-flash"), "gemini-3.8-flash");
-  assert.equal(normalizeGeminiModelName("models/gemini-2.0-flash"), "gemini-3.8-flash");
-  assert.equal(normalizeGeminiModelName("gemini-1.5-pro"), "gemini-3.8-flash");
-  assert.equal(normalizeGeminiModelName("gemini-1.5-pro-latest"), "gemini-4-argon");
+test("Gemini model normalization maps retired 1.5/2.0 models cleanly to Gemini 2.5 Flash", () => {
+  assert.equal(DEFAULT_GEMINI_MODEL, "gemini-2.5-flash");
+  assert.equal(normalizeGeminiModelName(null), "gemini-2.5-flash");
+  assert.equal(normalizeGeminiModelName("gemini-2.5-flash"), "gemini-2.5-flash");
+  assert.equal(normalizeGeminiModelName("models/gemini-2.0-flash"), "gemini-2.5-flash");
+  assert.equal(normalizeGeminiModelName("gemini-1.5-pro"), "gemini-2.5-flash");
+  assert.equal(normalizeGeminiModelName("gemini-1.5-pro-latest"), "gemini-2.5-pro");
   assert.equal(normalizeGeminiModelName("models/gemini-3.5-flash-lite"), "gemini-3.5-flash-lite");
 });
 
-test("Gemini Interactions API fallback handles 404 and strips third-party source attribution", async () => {
+test("Gemini :generateContent fast path falls back on 404 to Interactions API and strips source attribution", async () => {
   const prevKey = process.env.GEMINI_API_KEY;
   process.env.GEMINI_API_KEY = "test-key-interactions";
 
@@ -472,8 +472,9 @@ test("Gemini Interactions API fallback handles 404 and strips third-party source
       },
     );
 
-    assert.ok(seenUrls[0]?.includes("/v1beta/interactions"));
-    assert.equal(seenHeaders[0], "2026-05-20");
+    assert.ok(seenUrls[0]?.includes(":generateContent"));
+    assert.ok(seenUrls[1]?.includes("/v1beta/interactions"));
+    assert.equal(seenHeaders[1], "2026-05-20");
     assert.equal(result.hindiHeadline, "अनमोल संदेश विशेष: इंदौर-बुधनी रेल परियोजना के 60 पुल तैयार");
     assert.equal(result.hindiSubheadline, "नई रेल लाइन से मध्य प्रदेश के सात जिलों को सीधा लाभ मिलेगा");
     assert.equal(result.sourceAttribution, "");

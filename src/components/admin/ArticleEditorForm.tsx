@@ -134,8 +134,10 @@ function ArticleEditorInner({
     mediaItems,
     saveArticle,
     transitionArticleStatus,
+    deleteArticle,
     uploadMediaFile,
   } = useAdmin();
+  const isMasterAdmin = activeRole === "super_admin";
 
   const defaultCat = categories[0]?.slug ?? "desh";
 
@@ -194,6 +196,7 @@ function ArticleEditorInner({
   const [smartPasteInput, setSmartPasteInput] = useState("");
   const [copiedScriptNotice, setCopiedScriptNotice] = useState(false);
   const [formError, setFormError] = useState("");
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [dialogAction, setDialogAction] = useState<{
     targetStatus: ArticleWorkflowStatus;
     title: string;
@@ -310,7 +313,7 @@ function ArticleEditorInner({
     setSaveNotice("");
     const parsed = parseStructuredArticlePaste(smartPasteInput);
     if (!parsed.title && parsed.bodyParagraphs.length === 0) {
-      setFormError("कृपया पहले ChatGPT से कॉपी किया गया पूरा लेख नीचे बॉक्स में पेस्ट करें।");
+      setFormError("कृपया पहले तैयार किया गया पूरा लेख नीचे स्मार्ट न्यूज़ रूम बॉक्स में पेस्ट करें।");
       return;
     }
     if (parsed.title) setTitle(parsed.title);
@@ -351,8 +354,9 @@ function ArticleEditorInner({
       .map((u) => u.trim())
       .filter(Boolean);
     const tags = tagsText
-      .split(",")
-      .map((t) => t.trim())
+      .split(/[,،|\n]+/)
+      .flatMap((part) => (part.includes("#") ? part.trim().split(/\s+/) : [part]))
+      .map((t) => t.replace(/^#+/, "").trim())
       .filter(Boolean);
 
     const resolvedId = existing?.id ?? `art-${Date.now()}`;
@@ -548,7 +552,7 @@ function ArticleEditorInner({
                       onClick={() => setShowSmartPaste((prev) => !prev)}
                       className="rounded-lg border border-[#0c306a] bg-white px-3 py-1.5 text-xs font-bold text-[#0c306a] hover:bg-[#eef4ff] cursor-pointer"
                     >
-                      {showSmartPaste ? "स्मार्ट पेस्ट बंद करें" : "📋 ChatGPT स्मार्ट पेस्ट"}
+                      {showSmartPaste ? "स्मार्ट न्यूज़ रूम बॉक्स बंद करें" : "📋 स्मार्ट न्यूज़ रूम बॉक्स"}
                     </button>
                     <button
                       type="button"
@@ -572,7 +576,7 @@ function ArticleEditorInner({
                   <div className="rounded-xl border border-[#cddefc] bg-white p-3 space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="text-xs font-bold text-[#0c306a]">
-                        एक-क्लिक ChatGPT / स्मार्ट सिंगल-पेस्ट आयात
+                        स्मार्ट न्यूज़ रूम बॉक्स (एक-क्लिक सिंगल-पेस्ट आयात)
                       </p>
                       <button
                         type="button"
@@ -581,11 +585,11 @@ function ArticleEditorInner({
                       >
                         {copiedScriptNotice
                           ? "रॉ स्क्रिप्ट व प्रॉम्प्ट कॉपी हुआ ✓"
-                          : "1. रॉ स्क्रिप्ट + ChatGPT प्रॉम्प्ट कॉपी करें"}
+                          : "1. रॉ स्क्रिप्ट + संपादकीय प्रॉम्प्ट कॉपी करें"}
                       </button>
                     </div>
                     <p className="text-[11px] text-muted">
-                      ChatGPT से मिला पूरा उत्तर (शीर्षक, उपशीर्षक, सारांश, पूर्ण लेख, टैग्स सहित) एक साथ यहाँ पेस्ट करें और &ldquo;सभी कॉलम में भरें&rdquo; दबाएँ।
+                      पूरी खबर (शीर्षक, उपशीर्षक, सारांश, पूर्ण लेख व अंतिम टैग्स/हैशटैग्स सहित) एक साथ यहाँ पेस्ट करें और &ldquo;सभी कॉलम में भरें&rdquo; दबाएँ।
                     </p>
                     <textarea
                       rows={6}
@@ -768,8 +772,11 @@ function ArticleEditorInner({
                   onChange={(e) => setStatus(e.target.value as ArticleWorkflowStatus)}
                   className="w-full min-h-[40px] rounded-lg border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground"
                 >
-                  {(Object.keys(WORKFLOW_STATUS_LABELS) as ArticleWorkflowStatus[]).map(
-                    (st) => (
+                  {(Object.keys(WORKFLOW_STATUS_LABELS) as ArticleWorkflowStatus[])
+                    .filter((st) =>
+                      isMasterAdmin ? st !== "submitted" && st !== "approved" : true,
+                    )
+                    .map((st) => (
                       <option
                         key={st}
                         value={st}
@@ -777,8 +784,7 @@ function ArticleEditorInner({
                       >
                         {WORKFLOW_STATUS_LABELS[st]}
                       </option>
-                    ),
-                  )}
+                    ))}
                 </select>
               </div>
 
@@ -807,7 +813,7 @@ function ArticleEditorInner({
                   </button>
                 )}
 
-                {canTransitionArticleStatus(activeRole, status, "submitted") && (
+                {!isMasterAdmin && canTransitionArticleStatus(activeRole, status, "submitted") && (
                   <button
                     type="button"
                     disabled={saving}
@@ -818,7 +824,7 @@ function ArticleEditorInner({
                   </button>
                 )}
 
-                {canTransitionArticleStatus(activeRole, status, "approved") && (
+                {!isMasterAdmin && canTransitionArticleStatus(activeRole, status, "approved") && (
                   <button
                     type="button"
                     disabled={saving}
@@ -889,6 +895,17 @@ function ArticleEditorInner({
                     className="w-full min-h-[38px] rounded-lg border border-border text-muted px-3 py-2 text-xs font-semibold hover:text-foreground cursor-pointer"
                   >
                     आर्काइव करें (Archive)
+                  </button>
+                )}
+
+                {existing && hasPermission(activeRole, "news:archive") && (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => setConfirmDeleteOpen(true)}
+                    className="w-full min-h-[38px] rounded-lg border border-red-600 bg-red-50 text-red-700 px-3 py-2 text-xs font-bold hover:bg-red-100 cursor-pointer disabled:opacity-50"
+                  >
+                    हटाएं (Delete)
                   </button>
                 )}
               </div>
@@ -1058,6 +1075,30 @@ function ArticleEditorInner({
             }
           }
           setDialogAction(null);
+        }}
+      />
+      <ConfirmDialog
+        open={confirmDeleteOpen}
+        title="समाचार स्थायी रूप से हटाएं"
+        description="क्या आप वाकई इस समाचार लेख को हटाना चाहते हैं? हटाए जाने के बाद यह समाचार सूची व वेबसाइट पर नहीं दिखेगा।"
+        destructive
+        onCancel={() => setConfirmDeleteOpen(false)}
+        onConfirm={async () => {
+          if (existing) {
+            setSaving(true);
+            setFormError("");
+            try {
+              await deleteArticle(existing.id);
+              router.push("/admin/news");
+            } catch (err: unknown) {
+              setFormError(
+                err instanceof Error ? err.message : "लेख हटाने में त्रुटि हुई।",
+              );
+            } finally {
+              setSaving(false);
+            }
+          }
+          setConfirmDeleteOpen(false);
         }}
       />
     </div>

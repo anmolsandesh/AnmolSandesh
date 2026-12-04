@@ -94,7 +94,7 @@ export default function AiNewsroomPage() {
 
   // AI provider settings form
   const [cfgProvider, setCfgProvider] = useState<AiProviderType>("gemini");
-  const [cfgModel, setCfgModel] = useState("gemini-3.8-flash");
+  const [cfgModel, setCfgModel] = useState("gemini-2.5-flash");
   const [cfgBaseUrl, setCfgBaseUrl] = useState("");
   const [cfgTemp, setCfgTemp] = useState(0.3);
   const [cfgMaxTokens, setCfgMaxTokens] = useState(2200);
@@ -1627,12 +1627,12 @@ export default function AiNewsroomPage() {
                   required
                   value={cfgModel}
                   onChange={(e) => setCfgModel(e.target.value)}
-                  placeholder="gemini-3.8-flash"
+                  placeholder="gemini-2.5-flash"
                   className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
                 />
                 {cfgProvider === "gemini" && (
                   <p className="mt-1 text-[11px] text-muted">
-                    अनुशंसित: <code>gemini-3.8-flash</code> या <code>gemini-3.5-flash-lite</code>
+                    अनुशंसित: <code>gemini-2.5-flash</code> या <code>gemini-2.5-flash-lite</code>
                   </p>
                 )}
               </div>

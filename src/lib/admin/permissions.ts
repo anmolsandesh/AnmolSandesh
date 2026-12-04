@@ -62,6 +62,30 @@ export const ALL_SYSTEM_ROLES: AdminRole[] = [
   "end_user",
 ];
 
+/**
+ * Role options shown in assignment selectors (excludes Master Admin / super_admin; starts at Admin).
+ */
+export const ASSIGNABLE_ROLE_ORDER: AdminRole[] = [
+  "administrator",
+  "editor",
+  "sub_editor",
+  "reporter",
+  "content_writer",
+  "epaper_manager",
+  "end_user",
+];
+
+export const REPORTER_BEAT_CATEGORIES = [
+  "जिला ब्यूरो प्रमुख (District Bureau Chief)",
+  "तहसील रिपोर्टर (Tehsil Reporter)",
+  "ज़ोनल हेड (Zonal Head)",
+  "क्राइम रिपोर्टर (Crime Reporter)",
+  "पॉलिटिकल / स्टेट ब्यूरो (Political Reporter)",
+  "स्पेशल कॉरेस्पॉन्डेंट (Special Correspondent)",
+  "शिक्षा / व्यापार / कृषि रिपोर्टर (Beat Reporter)",
+  "क्षेत्रीय संवाददाता / स्ट्रिंगर (Regional Stringer)",
+] as const;
+
 export function isCmsStaffRole(role: AdminRole): boolean {
   return role !== "reporter" && role !== "end_user";
 }

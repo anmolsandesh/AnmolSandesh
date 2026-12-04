@@ -1,23 +1,24 @@
 import type { AiProviderType } from "@/types/newsroom";
 
-export const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
+export const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
 
 const DEPRECATED_GEMINI_MODEL_MAP: Record<string, string> = {
-  "gemini-2.5-flash": "gemini-3.8-flash",
-  "gemini-2.5-flash-lite": "gemini-3.5-flash-lite",
-  "gemini-2.5-pro": "gemini-4-argon",
-  "gemini-2.0-flash": "gemini-3.8-flash",
-  "gemini-2.0-flash-lite": "gemini-3.5-flash-lite",
-  "gemini-2.0-flash-exp": "gemini-3.8-flash",
-  "gemini-1.5-flash": "gemini-3.8-flash",
-  "gemini-1.5-flash-8b": "gemini-3.5-flash-lite",
-  "gemini-1.5-pro": "gemini-3.8-flash",
-  "gemini-3-flash-preview": "gemini-3.8-flash",
-  "gemini-3.5-flash": "gemini-3.8-flash",
-  "gemini-3.6-flash": "gemini-3.8-flash",
-  "gemini-3.7-flash": "gemini-3.8-flash",
-  "gemini-3.1-flash-lite": "gemini-3.5-flash-lite",
-  "gemini-3.1-pro-preview": "gemini-4-argon",
+  "gemini-2.5-flash": "gemini-2.5-flash",
+  "gemini-2.5-flash-lite": "gemini-2.5-flash-lite",
+  "gemini-2.5-pro": "gemini-2.5-pro",
+  "gemini-2.0-flash": "gemini-2.5-flash",
+  "gemini-2.0-flash-lite": "gemini-2.5-flash-lite",
+  "gemini-2.0-flash-exp": "gemini-2.5-flash",
+  "gemini-1.5-flash": "gemini-2.5-flash",
+  "gemini-1.5-flash-8b": "gemini-2.5-flash-lite",
+  "gemini-1.5-pro": "gemini-2.5-flash",
+  "gemini-3-flash-preview": "gemini-2.5-flash",
+  "gemini-3.5-flash": "gemini-2.5-flash",
+  "gemini-3.6-flash": "gemini-2.5-flash",
+  "gemini-3.7-flash": "gemini-2.5-flash",
+  "gemini-3.8-flash": "gemini-3.8-flash",
+  "gemini-3.1-flash-lite": "gemini-2.5-flash-lite",
+  "gemini-3.1-pro-preview": "gemini-2.5-pro",
 };
 
 export function normalizeGeminiModelName(rawModel: string | null | undefined): string {
@@ -29,13 +30,13 @@ export function normalizeGeminiModelName(rawModel: string | null | undefined): s
   if (DEPRECATED_GEMINI_MODEL_MAP[lower]) {
     return DEPRECATED_GEMINI_MODEL_MAP[lower];
   }
-  if (/^gemini-(?:1\.5|2\.0|2\.5)-pro/i.test(lower)) {
-    return "gemini-4-argon";
+  if (/^gemini-(?:1\.5|2\.0)-pro/i.test(lower)) {
+    return "gemini-2.5-pro";
   }
-  if (/^gemini-(?:1\.5|2\.0|2\.5)-.*lite/i.test(lower)) {
-    return "gemini-3.5-flash-lite";
+  if (/^gemini-(?:1\.5|2\.0)-.*lite/i.test(lower)) {
+    return "gemini-2.5-flash-lite";
   }
-  if (/^gemini-(?:1\.5|2\.0|2\.5)/i.test(lower)) {
+  if (/^gemini-(?:1\.5|2\.0)/i.test(lower)) {
     return DEFAULT_GEMINI_MODEL;
   }
   return cleaned;
@@ -341,92 +342,22 @@ async function callGeminiWithFallback(params: {
   fetchFn: typeof fetch;
 }): Promise<{ text: string; usedModel: string }> {
   const normalized = normalizeGeminiModelName(params.modelName);
-  const rawTrimmed = params.modelName.trim().replace(/^models\//i, "");
-  const candidateModels = Array.from(
-    new Set([
-      normalized,
-      ...(rawTrimmed && rawTrimmed !== normalized ? [rawTrimmed] : []),
-      "gemini-2.5-flash",
-      "gemini-2.5-flash-lite",
-      DEFAULT_GEMINI_MODEL,
-      "gemini-3.5-flash-lite",
-    ]),
-  );
+  // Put proven fast GA models first so live requests complete in 1-3s instead of timing out on preview models.
+  const priorityChain =
+    normalized === "gemini-3.8-flash"
+      ? ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-3.8-flash"]
+      : [normalized, "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"];
+  const candidateModels = Array.from(new Set(priorityChain));
 
   const deadline = Date.now() + params.timeoutMs;
   let lastStatus = 0;
   let lastDetail = "";
 
   for (const model of candidateModels) {
-    const isLegacyGa = /^gemini-2\./i.test(model);
-
-    // 1. Try Interactions API first for 3.x models or first compatibility check
-    if (!isLegacyGa || model === normalized) {
-      const remainingForInteractions = deadline - Date.now();
-      if (remainingForInteractions <= 600) break;
-
-      try {
-        const interactionsRes = await params.fetchFn(
-          "https://generativelanguage.googleapis.com/v1beta/interactions",
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "x-goog-api-key": params.apiKey,
-              "Api-Revision": "2026-05-20",
-            },
-            body: JSON.stringify({
-              model,
-              system_instruction: params.systemPrompt,
-              input: params.userPrompt,
-              response_format: {
-                type: "text",
-                mime_type: "application/json",
-                schema: NEWSROOM_OUTPUT_JSON_SCHEMA,
-              },
-              store: false,
-            }),
-            signal: AbortSignal.timeout(Math.min(4_500, remainingForInteractions)),
-          },
-        );
-
-        if (interactionsRes.ok) {
-          const json = (await interactionsRes.json()) as Record<string, unknown>;
-          const extracted = extractInteractionText(json);
-          if (extracted.trim()) return { text: extracted, usedModel: model };
-          const legacyCandidates = json.candidates as
-            | Array<{ content?: { parts?: Array<{ text?: string }> } }>
-            | undefined;
-          const legacyText = legacyCandidates?.[0]?.content?.parts?.[0]?.text ?? "";
-          if (legacyText.trim()) return { text: legacyText, usedModel: model };
-        } else {
-          lastStatus = interactionsRes.status;
-          const snippet = await readGoogleErrorSnippet(interactionsRes);
-          lastDetail = snippet ? `${model}: HTTP ${interactionsRes.status} (${snippet})` : `${model}: HTTP ${interactionsRes.status}`;
-          if (
-            interactionsRes.status === 401 ||
-            interactionsRes.status === 403 ||
-            interactionsRes.status === 429
-          ) {
-            throw new AiHttpStatusError(
-              `Gemini API त्रुटि — ${lastDetail}`,
-              interactionsRes.status,
-            );
-          }
-        }
-      } catch (err) {
-        if (err instanceof AiHttpStatusError) throw err;
-        lastDetail =
-          err instanceof Error && err.message
-            ? `${model} (interactions): ${err.message.slice(0, 120)}`
-            : `${model} (interactions): timeout/network`;
-      }
-    }
-
     const remainingForGenerate = deadline - Date.now();
-    if (remainingForGenerate <= 600) break;
+    if (remainingForGenerate <= 500) break;
 
-    // 2. Standard :generateContent REST endpoint (primary fast path for Gemini 2.5 & fallback)
+    // 1. Standard :generateContent REST endpoint (primary fast path)
     try {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
       const res = await params.fetchFn(endpoint, {
@@ -444,7 +375,7 @@ async function callGeminiWithFallback(params: {
             responseMimeType: "application/json",
           },
         }),
-        signal: AbortSignal.timeout(Math.min(9_000, remainingForGenerate)),
+        signal: AbortSignal.timeout(Math.min(7_500, remainingForGenerate)),
       });
 
       if (res.ok) {
@@ -470,6 +401,44 @@ async function callGeminiWithFallback(params: {
         err instanceof Error && err.message
           ? `${model}: ${err.message.slice(0, 120)}`
           : `${model}: timeout/network`;
+    }
+
+    // 2. Fallback to Interactions API when :generateContent reports 404/400 on preview models
+    if (lastStatus === 404 || lastStatus === 400) {
+      const remainingForInteractions = deadline - Date.now();
+      if (remainingForInteractions <= 600) break;
+      try {
+        const interactionsRes = await params.fetchFn(
+          "https://generativelanguage.googleapis.com/v1beta/interactions",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": params.apiKey,
+              "Api-Revision": "2026-05-20",
+            },
+            body: JSON.stringify({
+              model,
+              system_instruction: params.systemPrompt,
+              input: params.userPrompt,
+              response_format: {
+                type: "text",
+                mime_type: "application/json",
+                schema: NEWSROOM_OUTPUT_JSON_SCHEMA,
+              },
+              store: false,
+            }),
+            signal: AbortSignal.timeout(Math.min(5_000, remainingForInteractions)),
+          },
+        );
+        if (interactionsRes.ok) {
+          const json = (await interactionsRes.json()) as Record<string, unknown>;
+          const extracted = extractInteractionText(json);
+          if (extracted.trim()) return { text: extracted, usedModel: model };
+        }
+      } catch {
+        // Ignore interactions fallback timeout cleanly
+      }
     }
   }
 

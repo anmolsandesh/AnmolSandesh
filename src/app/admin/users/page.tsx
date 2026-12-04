@@ -4,7 +4,9 @@ import { useEffect, useMemo, useState } from "react";
 import { useAdmin } from "@/lib/admin/admin-context";
 import {
   ALL_SYSTEM_ROLES,
+  ASSIGNABLE_ROLE_ORDER,
   hasPermission,
+  REPORTER_BEAT_CATEGORIES,
   ROLE_METADATA,
 } from "@/lib/admin/permissions";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
@@ -38,8 +40,9 @@ export default function AdminUsersPage() {
   const canManage = hasPermission(activeRole, "users:manage");
   const isMasterAdmin = activeRole === "super_admin";
 
+  // Assignment form excludes Master Admin (starts at Admin)
   const assignableRoleOptions: AdminRole[] = isMasterAdmin
-    ? ALL_SYSTEM_ROLES
+    ? ASSIGNABLE_ROLE_ORDER
     : ["reporter", "end_user"];
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -521,7 +524,13 @@ export default function AdminUsersPage() {
               id="usr-role"
               disabled={!canManage || saving}
               value={role}
-              onChange={(e) => setRole(e.target.value as AdminRole)}
+              onChange={(e) => {
+                const nextRole = e.target.value as AdminRole;
+                setRole(nextRole);
+                if (nextRole === "reporter") {
+                  setDepartment(REPORTER_BEAT_CATEGORIES[0]);
+                }
+              }}
               className="w-full min-h-[40px] rounded-lg border border-border bg-background px-3 py-2 text-xs font-semibold"
             >
               {assignableRoleOptions.map((r) => (
@@ -531,6 +540,31 @@ export default function AdminUsersPage() {
               ))}
             </select>
           </div>
+
+          {role === "reporter" && (
+            <div>
+              <label htmlFor="usr-beat" className="block text-xs font-semibold mb-1">
+                रिपोर्टर श्रेणी (Beat / Designation)
+              </label>
+              <select
+                id="usr-beat"
+                disabled={!canManage || saving}
+                value={
+                  (REPORTER_BEAT_CATEGORIES as readonly string[]).includes(department)
+                    ? department
+                    : REPORTER_BEAT_CATEGORIES[0]
+                }
+                onChange={(e) => setDepartment(e.target.value)}
+                className="w-full min-h-[40px] rounded-lg border border-border bg-background px-3 py-2 text-xs font-semibold"
+              >
+                {REPORTER_BEAT_CATEGORIES.map((beat) => (
+                  <option key={beat} value={beat}>
+                    {beat}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {isMasterAdmin && role !== "super_admin" && role !== "administrator" && (
             <div>

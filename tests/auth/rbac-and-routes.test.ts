@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ALL_ADMIN_ROLES, ROLE_PERMISSIONS } from "../../src/lib/admin/permissions";
+import {
+  ALL_ADMIN_ROLES,
+  ASSIGNABLE_ROLE_ORDER,
+  REPORTER_BEAT_CATEGORIES,
+  ROLE_PERMISSIONS,
+} from "../../src/lib/admin/permissions";
 import {
   assertArticleEditAccess,
   assertCanManageUserAccount,
@@ -45,6 +50,16 @@ test("all 7 roles enforce exact path-level and permission-level RBAC", () => {
   }
   assert.equal(canAccessAdminPath(makeActor("super_admin"), "/admin/api-manager"), true);
   assert.equal(canAccessAdminPath(makeActor("administrator"), "/admin/api-manager"), false);
+  assert.equal(canAccessAdminPath(makeActor("super_admin"), "/admin/reporters"), true);
+  assert.equal(canAccessAdminPath(makeActor("administrator"), "/admin/reporters"), true);
+  assert.equal(canAccessAdminPath(makeActor("editor"), "/admin/reporters"), false);
+
+  assert.equal(ASSIGNABLE_ROLE_ORDER[0], "administrator");
+  assert.equal(ASSIGNABLE_ROLE_ORDER.includes("super_admin"), false);
+  assert.ok(REPORTER_BEAT_CATEGORIES.some((b) => b.includes("जिला ब्यूरो")));
+  assert.ok(REPORTER_BEAT_CATEGORIES.some((b) => b.includes("तहसील रिपोर्टर")));
+  assert.ok(REPORTER_BEAT_CATEGORIES.some((b) => b.includes("ज़ोनल हेड")));
+  assert.ok(REPORTER_BEAT_CATEGORIES.some((b) => b.includes("क्राइम रिपोर्टर")));
 
   // editor cannot manage users or settings, nor epaper per ROLE_PERMISSIONS
   const editor = makeActor("editor");

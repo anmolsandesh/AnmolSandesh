@@ -82,6 +82,7 @@ export function ArticleMediaSection({
   const imageMediaOptions = mediaItems.filter((m) => m.mediaType !== "pdf");
 
   const [uploadingThumb, setUploadingThumb] = useState(false);
+  const [mirroringUrl, setMirroringUrl] = useState(false);
   const [uploadingExtra, setUploadingExtra] = useState(false);
   const [mediaNotice, setMediaNotice] = useState<string | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
@@ -489,6 +490,47 @@ export function ArticleMediaSection({
                   placeholder="/images/news/lead-digital-india.svg या https://..."
                   className="flex-1 min-h-[38px] rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground"
                 />
+                {/^https?:\/\//i.test(imageUrl.trim()) && (
+                  <button
+                    type="button"
+                    disabled={mirroringUrl}
+                    onClick={async () => {
+                      setMediaError(null);
+                      setMediaNotice(null);
+                      setMirroringUrl(true);
+                      try {
+                        const res = await fetch("/api/media/import-url", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            url: imageUrl.trim(),
+                            altText: imageAlt || headline || "अनमोल संदेश समाचार चित्र",
+                          }),
+                        });
+                        const text = await res.text();
+                        const json = JSON.parse(text) as {
+                          ok?: boolean;
+                          data?: { publicUrl?: string };
+                          error?: { message?: string };
+                        };
+                        if (!res.ok || !json.ok || !json.data?.publicUrl) {
+                          throw new Error(json.error?.message ?? "चित्र सहेजने में त्रुटि हुई।");
+                        }
+                        onChangeImageUrl(json.data.publicUrl);
+                        setMediaNotice("चित्र अनमोल संदेश सर्वर पर सहेजा गया — बाहरी URL हटाया गया!");
+                      } catch (err) {
+                        setMediaError(
+                          err instanceof Error ? err.message : "सर्वर पर चित्र सहेजने में समस्या हुई।",
+                        );
+                      } finally {
+                        setMirroringUrl(false);
+                      }
+                    }}
+                    className="rounded-lg border border-[#0c306a] bg-[#eef4ff] px-2.5 py-1.5 text-xs font-bold text-[#0c306a] hover:bg-blue-100 cursor-pointer shrink-0 disabled:opacity-50"
+                  >
+                    {mirroringUrl ? "सहेज रहा..." : "सर्वर पर सेव करें"}
+                  </button>
+                )}
                 {imageUrl !== DEFAULT_GRAPHIC && (
                   <button
                     type="button"

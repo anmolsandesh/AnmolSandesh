@@ -228,12 +228,20 @@ export default function AdminDashboardPage() {
               </Link>
             )}
             {hasPermission(activeRole, "users:manage") && (
-              <Link
-                href="/admin/users"
-                className="rounded-lg border border-border bg-background px-3.5 py-2.5 hover:border-accent hover:text-accent"
-              >
-                👥 उपयोगकर्ता व पदानुक्रम ({userSummary?.totalUsers ?? users.length})
-              </Link>
+              <>
+                <Link
+                  href="/admin/reporters"
+                  className="rounded-lg border border-border bg-background px-3.5 py-2.5 hover:border-accent hover:text-accent"
+                >
+                  🎯 रिपोर्टर प्रबंधन व असाइन ({activeReportersCount})
+                </Link>
+                <Link
+                  href="/admin/users"
+                  className="rounded-lg border border-border bg-background px-3.5 py-2.5 hover:border-accent hover:text-accent"
+                >
+                  👥 उपयोगकर्ता व पदानुक्रम ({userSummary?.totalUsers ?? users.length})
+                </Link>
+              </>
             )}
             {hasPermission(activeRole, "news:create") && (
               <Link href="/admin/news/create" className="rounded-lg border border-border bg-background px-3.5 py-2.5 hover:border-accent hover:text-accent">
